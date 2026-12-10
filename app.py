@@ -85,7 +85,7 @@ class DeskPilotApp:
             insertbackground=CYAN, state="disabled")
         self.log.pack(fill="both", expand=True, padx=16, pady=(0, 8))
 
-        tk.Label(root, text="Runs fully locally with Ollama mistral. "
+        tk.Label(root, text="Runs fully locally with Ollama qwen2.5. "
                  "No account, no API key. Start with a harmless task, "
                  "like opening Notepad. Tick Vision for apps the text "
                  "list cannot see - it is slower and downloads the "
