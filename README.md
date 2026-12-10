@@ -99,6 +99,12 @@ desktops. Remember things between steps.
 - **Vision mode is not yet proven on real Windows either.** It is
   wired to the same agent the text mode uses, with the vision model
   swapped in, but only a real Windows laptop can prove it end to end.
+- **The first step is the slowest.** When a task starts, the model
+  loads and thinks before it does anything, and nothing appears in
+  the log until it answers — that can take a minute or two on the
+  first run. The log now shows a "Still working..." line every 30
+  seconds so you can tell it is alive, then every step as it happens.
+  If nothing appears for more than 3 minutes, press Stop and retry.
 - **Not yet tested on real Windows by us.** The wiring was verified
   against the real windows-use 0.8.1 source and all local checks pass,
   but only a real Windows laptop can prove it end to end.
