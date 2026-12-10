@@ -185,7 +185,7 @@ exit /b 1
 
 REM ---------- AI model ----------
 :check_models
-ollama list 2>nul | findstr /i "qwen2.5" >nul
+ollama list 2>nul | findstr /i /L /C:"qwen2.5:3b" >nul
 if errorlevel 1 (
   echo Downloading the chat model qwen2.5. One time only, please wait...
   ollama pull qwen2.5:3b
