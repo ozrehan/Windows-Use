@@ -18,6 +18,7 @@ import time
 # App name (as the user says it) -> how Windows launches it.
 APPS = {
     "notepad": "notepad.exe",
+    "note pad": "notepad.exe",
     "calculator": "calc.exe",
     "paint": "mspaint.exe",
     "chrome": "chrome.exe",
@@ -68,14 +69,25 @@ def try_quick(task):
     text = task.strip()
     m = re.match(r"open\s+(.+?)\s+and\s+type\s+(.+)$", text, re.IGNORECASE)
     if m:
-        return _open_and_type(m.group(1).strip(), m.group(2))
+        return _open_and_type(m.group(1).strip(), _clean_type_text(m.group(2)))
     m = re.match(r"open\s+(.+)$", text, re.IGNORECASE)
     if m:
         return _open(m.group(1).strip())
     m = re.match(r"type\s+(.+)$", text, re.IGNORECASE)
     if m:
-        return _type_text(m.group(1))
+        return _type_text(_clean_type_text(m.group(1)))
     return (False, "")
+
+
+def _clean_type_text(text):
+    """What the user meant to type: drop wrapping quotes and stray spaces.
+
+    `type " hello "` means type hello, not the quote marks around it.
+    """
+    text = text.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in ("\"", "'"):
+        text = text[1:-1].strip()
+    return text
 
 
 def _open(name):
