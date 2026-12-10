@@ -24,7 +24,7 @@ a person would.
 2. Double-click `start-deskpilot.bat`.
    It does everything by itself: Python 3.12 (installs it if missing),
    the app environment, the agent package, Ollama (installs and starts
-   it if missing), and the mistral model. Nothing is manual.
+   it if missing), and the qwen2.5 model. Nothing is manual.
    Later runs are fast: finished steps are skipped.
 3. The DeskPilot window opens. Type a task, press **Run**, watch it
    work. Press **Stop** any time to stop it for real.
@@ -50,10 +50,13 @@ Prefer the terminal? The same engine runs from the command line:
 .venv\Scripts\python.exe run_task.py "Open Notepad and type hello"
 ```
 
-Settings live in `config.json`: chat model (`mistral:latest`), vision
+Settings live in `config.json`: chat model (`qwen2.5:3b`), vision
 model (`qwen2.5vl:3b`), vision off by default, fast path on, flash
 mode, max 25 steps, telemetry off. Edit it and restart — no code
-changes needed.
+changes needed. The chat model is qwen2.5 3B on purpose: at about
+2 GB it fits fully on a 4 GB graphics card, so it answers fast, and
+it handles the agent's tool calls well. Mistral is one edit away in
+`config.json` if you prefer it.
 
 ## How it reads the screen
 
@@ -86,7 +89,7 @@ interface — games, some canvas-based apps. For those, turn Vision on:
 - set `"use_vision": true` in `config.json` to make it the default.
 
 Vision mode sends screenshots to a vision model (`qwen2.5vl:3b`,
-about 2 GB) instead of mistral, because mistral can't see images.
+about 2 GB) instead of qwen2.5, because qwen2.5 can't see images.
 The first time you use it, DeskPilot downloads the vision model once
 — on a slow connection that takes a while, so leave it running. After
 that it just works. Vision is slower than text mode, so use it only
@@ -125,7 +128,7 @@ desktops. Remember things between steps.
 - **It acts directly.** There is no approval step before each click.
   Don't give it passwords or ask it to delete things until you trust
   it. Best practice is a test machine or VM for risky tasks.
-- **Local model, local limits.** Mistral is small and fast; it can
+- **Local model, local limits.** Qwen2.5 3B is small and fast; it can
   misunderstand a complicated task. Short, clear tasks work best.
 
 ## Roadmap
