@@ -1,7 +1,8 @@
 @echo off
 REM DeskPilot - one double-click sets up the OS agent, then opens it.
 REM It does all of this by itself: Python 3.12, the app environment,
-REM the windows-use package, Ollama, and the mistral model.
+REM the windows-use package, pyautogui for fast typing, Ollama,
+REM and the mistral model.
 REM The vision model downloads only when you use Vision mode.
 REM Nothing is manual. If a step fails it says so in plain words
 REM and stops. It never pretends the setup worked.
@@ -107,7 +108,7 @@ if exist .installed (
 if "%NEED_INSTALL%"=="1" (
   echo Installing windows-use. First run takes a few minutes, please wait...
   .venv\Scripts\python.exe -m pip install --upgrade pip
-  .venv\Scripts\python.exe -m pip install windows-use
+  .venv\Scripts\python.exe -m pip install windows-use pyautogui
   if errorlevel 1 (
     echo windows-use failed to install. Check your internet,
     echo then double-click this file again to retry.
@@ -126,7 +127,7 @@ exit /b 0
 
 REM ---------- Import check, one package at a time ----------
 :check_imports
-for %%M in (windows_use) do (
+for %%M in (windows_use pyautogui) do (
   .venv\Scripts\python.exe -c "import %%M" >nul 2>&1
   if errorlevel 1 (
     echo The package %%M did not import. Here is the exact error:
