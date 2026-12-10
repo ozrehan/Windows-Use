@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +62,23 @@ if not TASK:
 if not TASK:
     print("No task given. Run the file again and type a task.")
     raise SystemExit(0)
+
+# Fast path first: simple tasks run directly in seconds, no model wait.
+# Anything the fast path does not understand falls to the AI agent.
+if CFG.get("quick_actions", True):
+    _started = time.time()
+    try:
+        from quick_actions import try_quick
+
+        _handled, _message = try_quick(TASK)
+    except Exception:
+        _handled, _message = False, ""
+    if _handled:
+        print(f"Task: {TASK}")
+        if _message:
+            print(_message)
+        print(f"Done in {time.time() - _started:.1f} seconds.")
+        raise SystemExit(0)
 
 # Ollama must be answering before the agent starts, or every step fails.
 try:
