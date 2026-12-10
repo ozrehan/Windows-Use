@@ -2,7 +2,7 @@
 REM DeskPilot - one double-click sets up the OS agent, then opens it.
 REM It does all of this by itself: Python 3.12, the app environment,
 REM the windows-use package, pyautogui for fast typing, Ollama,
-REM and the mistral model.
+REM and the qwen2.5 model.
 REM The vision model downloads only when you use Vision mode.
 REM Nothing is manual. If a step fails it says so in plain words
 REM and stops. It never pretends the setup worked.
@@ -185,12 +185,12 @@ exit /b 1
 
 REM ---------- AI model ----------
 :check_models
-ollama list 2>nul | findstr /i "mistral" >nul
+ollama list 2>nul | findstr /i "qwen2.5" >nul
 if errorlevel 1 (
-  echo Downloading the chat model mistral. One time only, please wait...
-  ollama pull mistral:latest
+  echo Downloading the chat model qwen2.5. One time only, please wait...
+  ollama pull qwen2.5:3b
   if errorlevel 1 (
-    echo Could not download mistral. Check your internet,
+    echo Could not download qwen2.5. Check your internet,
     echo then double-click this file again.
     exit /b 1
   )
