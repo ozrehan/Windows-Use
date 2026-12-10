@@ -1,0 +1,1 @@
+{"brand":"DeskPilot","max_steps":25,"mode":"flash","model":"mistral:latest","note":"Working brand. Rename to Elvyo later if Rehan says so.","ollama_url":"http://localhost:11434","provider":"ollama","telemetry":false,"use_vision":false}
