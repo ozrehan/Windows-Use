@@ -51,8 +51,9 @@ Prefer the terminal? The same engine runs from the command line:
 ```
 
 Settings live in `config.json`: chat model (`mistral:latest`), vision
-model (`qwen2.5vl:3b`), vision off by default, flash mode, max 25
-steps, telemetry off. Edit it and restart — no code changes needed.
+model (`qwen2.5vl:3b`), vision off by default, fast path on, flash
+mode, max 25 steps, telemetry off. Edit it and restart — no code
+changes needed.
 
 ## How it reads the screen
 
@@ -61,6 +62,19 @@ names, types, and positions. DeskPilot reads that list (the
 accessibility tree, the same thing screen readers use) as text and
 sends it to the local model, which picks what to click. No screenshot
 goes to a model each step, which is why it is fast.
+
+## Fast path — simple tasks run in seconds
+
+Simple tasks skip the model entirely and run directly, so they finish
+in seconds instead of waiting on the AI:
+
+- `Open Notepad and type hello world`
+- `Open Calculator`
+- `Open Chrome`
+- `Type hello`
+
+Anything more complicated goes to the AI agent as before. Turn the
+fast path off with `"quick_actions": false` in `config.json`.
 
 ## Vision mode
 
