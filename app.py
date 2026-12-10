@@ -62,6 +62,12 @@ class DeskPilotApp:
                              insertbackground=CYAN, relief="flat")
         self.task.pack(side="left", fill="x", expand=True, ipady=8)
         self.task.bind("<Return>", lambda e: self.run_task())
+        self.vision = tk.BooleanVar(value=False)
+        self.vision_box = tk.Checkbutton(
+            task_row, text="Vision", font=FONT, variable=self.vision,
+            bg=BG, fg=MUTED, activebackground=BG, activeforeground=TEXT,
+            selectcolor=PANEL, relief="flat")
+        self.vision_box.pack(side="left", padx=(8, 0))
         self.run_btn = tk.Button(task_row, text=" Run ", font=FONT,
                                  bg=CYAN, fg=BG, relief="flat",
                                  activebackground=CYAN,
@@ -81,7 +87,9 @@ class DeskPilotApp:
 
         tk.Label(root, text="Runs fully locally with Ollama mistral. "
                  "No account, no API key. Start with a harmless task, "
-                 "like opening Notepad.",
+                 "like opening Notepad. Tick Vision for apps the text "
+                 "list cannot see - it is slower and downloads the "
+                 "vision model once.",
                  font=("Consolas", 9), fg=MUTED, bg=BG,
                  wraplength=720, justify="left").pack(
                      anchor="w", padx=16, pady=(0, 12))
@@ -113,9 +121,13 @@ class DeskPilotApp:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["ANONYMIZED_TELEMETRY"] = "false"
+        cmd = [sys.executable, "-u", RUNNER]
+        if self.vision.get():
+            cmd.append("--vision")
+        cmd.append(task)
         try:
             self._proc = subprocess.Popen(
-                [sys.executable, "-u", RUNNER, task],
+                cmd,
                 cwd=HERE, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
