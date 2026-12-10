@@ -10,7 +10,7 @@ needs to load on the graphics card.
 Vision mode is for apps the text tree cannot see (games, canvas apps):
 pass --vision as the first argument, tick Vision in the window, or set
 "use_vision": true in config.json. It sends screenshots to the vision
-model (qwen2.5vl:3b by default) instead of mistral, and it is slower.
+model (qwen2.5vl:3b by default) instead of the chat model, and it is slower.
 The vision model downloads once, on first use, if it is not there.
 """
 import json
@@ -34,7 +34,7 @@ def load_config():
 
 
 CFG = load_config()
-MODEL = CFG.get("model", "mistral:latest")
+MODEL = CFG.get("model", "qwen2.5:3b")
 VISION_MODEL = CFG.get("vision_model", "qwen2.5vl:3b")
 OLLAMA_URL = CFG.get("ollama_url", "http://localhost:11434")
 USE_VISION = bool(CFG.get("use_vision", False))
@@ -91,7 +91,7 @@ except Exception:
 ACTIVE_MODEL = VISION_MODEL if USE_VISION else MODEL
 
 if USE_VISION:
-    # Vision needs a model that can see images. mistral cannot, so the
+    # Vision needs a model that can see images. The chat model cannot, so the
     # vision model runs instead. Download it once, on first use only.
     have_vision_model = False
     try:
