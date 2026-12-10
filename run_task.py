@@ -11,7 +11,8 @@ Vision mode is for apps the text tree cannot see (games, canvas apps):
 pass --vision as the first argument, tick Vision in the window, or set
 "use_vision": true in config.json. It sends screenshots to the vision
 model (qwen2.5vl:3b by default) instead of the chat model, and it is slower.
-The vision model downloads once, on first use, if it is not there.
+The model the run needs (chat or vision) downloads once, on first
+use, if it is not there.
 """
 import json
 import os
@@ -90,38 +91,47 @@ except Exception:
 
 ACTIVE_MODEL = VISION_MODEL if USE_VISION else MODEL
 
-if USE_VISION:
-    # Vision needs a model that can see images. The chat model cannot, so the
-    # vision model runs instead. Download it once, on first use only.
-    have_vision_model = False
+
+def _model_present(wanted):
+    """True if Ollama already has this exact model downloaded."""
     try:
         with urllib.request.urlopen(
             OLLAMA_URL.rstrip("/") + "/api/tags", timeout=5
         ) as resp:
-            have_vision_model = any(
-                m.get("name", "").startswith(VISION_MODEL.split(":")[0])
-                for m in json.load(resp).get("models", [])
-            )
+            names = [m.get("name", "") for m in json.load(resp).get("models", [])]
     except Exception:
-        pass
-    if not have_vision_model:
-        print(f"Vision model {VISION_MODEL} is not downloaded yet.")
-        print("Downloading it now, one time only. This can take a while")
-        print("on a slow connection, so please wait.")
-        try:
-            pulled = subprocess.run(
-                ["ollama", "pull", VISION_MODEL], check=False
-            )
-        except FileNotFoundError:
-            pulled = None
-            print("The ollama command was not found. Run")
-            print("start-deskpilot.bat once so Ollama is installed,")
-            print("then try the vision task again.")
-            raise SystemExit(1)
-        if pulled is None or pulled.returncode != 0:
-            print(f"Could not download {VISION_MODEL}. Check your")
-            print("internet, then try the vision task again.")
-            raise SystemExit(1)
+        return False
+    return wanted in names or (wanted + ":latest") in names
+
+
+def _ensure_model(wanted):
+    """Download the model once if it is missing, or explain why not.
+
+    Returns True when the model is ready, False when the run must stop.
+    The agent used to fail with a bare 404 when the model was missing;
+    now the runner fixes that itself, however it was launched.
+    """
+    if _model_present(wanted):
+        return True
+    print(f"Model {wanted} is not downloaded yet.")
+    print("Downloading it now, one time only. This can take a while")
+    print("on a slow connection, so please wait.")
+    try:
+        pulled = subprocess.run(["ollama", "pull", wanted], check=False)
+    except FileNotFoundError:
+        print("The ollama command was not found. Run")
+        print("start-deskpilot.bat once so Ollama is installed,")
+        print("then try the task again.")
+        return False
+    if pulled.returncode != 0:
+        print(f"Could not download {wanted}. Check your")
+        print("internet, then try the task again.")
+        return False
+    return True
+
+
+if not _ensure_model(ACTIVE_MODEL):
+    raise SystemExit(1)
 
 print(f"Task: {TASK}")
 if USE_VISION:
