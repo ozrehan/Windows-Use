@@ -50,9 +50,9 @@ Prefer the terminal? The same engine runs from the command line:
 .venv\Scripts\python.exe run_task.py "Open Notepad and type hello"
 ```
 
-Settings live in `config.json`: model (`mistral:latest`), vision off,
-flash mode, max 25 steps, telemetry off. Edit it and restart — no code
-changes needed.
+Settings live in `config.json`: chat model (`mistral:latest`), vision
+model (`qwen2.5vl:3b`), vision off by default, flash mode, max 25
+steps, telemetry off. Edit it and restart — no code changes needed.
 
 ## How it reads the screen
 
@@ -61,6 +61,24 @@ names, types, and positions. DeskPilot reads that list (the
 accessibility tree, the same thing screen readers use) as text and
 sends it to the local model, which picks what to click. No screenshot
 goes to a model each step, which is why it is fast.
+
+## Vision mode
+
+Text reading is fast, but it can't see apps that draw their own
+interface — games, some canvas-based apps. For those, turn Vision on:
+
+- Tick **Vision** in the DeskPilot window before pressing Run, or
+- run `run_task.py --vision "your task"` from the terminal, or
+- set `"use_vision": true` in `config.json` to make it the default.
+
+Vision mode sends screenshots to a vision model (`qwen2.5vl:3b`,
+about 2 GB) instead of mistral, because mistral can't see images.
+The first time you use it, DeskPilot downloads the vision model once
+— on a slow connection that takes a while, so leave it running. After
+that it just works. Vision is slower than text mode, so use it only
+when the text list can't see the app. Set `"use_annotation": true` in
+`config.json` if you want the buttons labelled on the screenshots —
+it can help accuracy on cluttered screens.
 
 ## What it can do
 
@@ -76,9 +94,11 @@ desktops. Remember things between steps.
   than older tools. If a task fails, the log shows why.
 - **Text-tree reading can't see everything.** Apps that draw their own
   interface (games, some canvas-based apps) don't list their buttons
-  as text, so the agent can't see them that way. A vision mode exists
-  for those: set `"use_vision": true` in `config.json`. It is slower,
-  but it sees everything.
+  as text, so the agent can't see them that way. Use Vision mode for
+  those (see above) — it sees the screen, but it is slower.
+- **Vision mode is not yet proven on real Windows either.** It is
+  wired to the same agent the text mode uses, with the vision model
+  swapped in, but only a real Windows laptop can prove it end to end.
 - **Not yet tested on real Windows by us.** The wiring was verified
   against the real windows-use 0.8.1 source and all local checks pass,
   but only a real Windows laptop can prove it end to end.
@@ -93,8 +113,6 @@ desktops. Remember things between steps.
 - Voice input: speak a task, hear the result.
 - Scheduled tasks: do this every morning at 9.
 - Multi-agent: specialist agents for files, browser, and coding.
-- Smarter model choice: a vision-capable model for apps the text
-  tree can't see.
 - Rename to Elvyo when Rehan says so.
 
 ## Attribution and licence
