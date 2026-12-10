@@ -17,6 +17,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,9 +114,22 @@ else:
 print("DeskPilot will now click and type on your screen. Watch it work.")
 print("Press Ctrl+C in this window to stop it at any time.")
 print()
+print("Starting the agent. The first step is the slowest - the model")
+print("is loading and thinking. Each step will appear below as it")
+print("happens: what the agent is thinking, and every click or keypress.")
+print()
 
 from windows_use import Agent
 from windows_use.providers.ollama import ChatOllama
+
+# Make sure the agent's step-by-step log is actually shown (INFO level).
+# Without this, a changed log setting could leave the log silent.
+try:
+    from windows_use.cli.config import apply_logging_config
+
+    apply_logging_config("INFO")
+except Exception:
+    pass
 
 llm = ChatOllama(model=ACTIVE_MODEL, host=OLLAMA_URL)
 agent = Agent(
@@ -126,7 +140,27 @@ agent = Agent(
     use_accessibility=True,  # read the screen as text via Windows
     max_steps=MAX_STEPS,
 )
-result = agent.invoke(task=TASK)
+
+# Heartbeat: the first model call can take a minute or two, and the
+# agent prints nothing until it answers. Without this the log looks
+# frozen. A line every 30 seconds proves it is still alive.
+_stop_heartbeat = threading.Event()
+
+
+def _heartbeat():
+    while not _stop_heartbeat.wait(30):
+        print(
+            "Still working... waiting for the model to answer. "
+            "This is normal on the first step.",
+            flush=True,
+        )
+
+
+threading.Thread(target=_heartbeat, daemon=True).start()
+try:
+    result = agent.invoke(task=TASK)
+finally:
+    _stop_heartbeat.set()
 print()
 print("Done.")
 try:
