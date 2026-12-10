@@ -2,6 +2,7 @@
 REM DeskPilot - one double-click sets up the OS agent, then opens it.
 REM It does all of this by itself: Python 3.12, the app environment,
 REM the windows-use package, Ollama, and the mistral model.
+REM The vision model downloads only when you use Vision mode.
 REM Nothing is manual. If a step fails it says so in plain words
 REM and stops. It never pretends the setup worked.
 REM Run this file every time. Later runs are fast: finished steps are skipped.
@@ -28,6 +29,7 @@ echo.
 echo ===== Setup complete. Opening DeskPilot... =====
 echo Type a task in the window and press Run. The agent clicks and types on your screen.
 echo The Stop button stops it at any time.
+echo Tick Vision in the window for apps the text list cannot see. It is slower and downloads the vision model once.
 .venv\Scripts\python.exe -u app.py
 if errorlevel 1 (
   echo DeskPilot stopped with an error. See the lines above for the details.
