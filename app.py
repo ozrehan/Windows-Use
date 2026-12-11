@@ -34,6 +34,110 @@ FONT = ("Consolas", 11)
 FONT_BIG = ("Consolas", 20, "bold")
 
 
+class GlowOverlay:
+    """Blue glow border around the screen while DeskPilot is in control.
+
+    Like the indicator you see when an AI takes over the screen: a
+    glowing blue frame plus a small label, so it is always obvious
+    DeskPilot is clicking and typing. Click-through and never takes
+    focus, so it never gets in the way of the task itself.
+    """
+
+    # Outer to inner: deep blue fading up to bright cyan.
+    SHADES = ("#001a4d", "#0033aa", "#0066ff", "#0099ff",
+              "#00bbff", "#00d4ff")
+
+    def __init__(self, root):
+        self.root = root
+        self.win = None
+        self._pulse_job = None
+        self._phase = 0
+
+    def show(self):
+        if self.win is not None:
+            return
+        try:
+            self._build()
+        except Exception:
+            self.win = None  # the glow must never break a task
+            return
+        self._pulse()
+
+    def hide(self):
+        if self._pulse_job is not None:
+            try:
+                self.root.after_cancel(self._pulse_job)
+            except Exception:
+                pass
+            self._pulse_job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+
+    def _build(self):
+        win = tk.Toplevel(self.root)
+        self.win = win
+        width = win.winfo_screenwidth()
+        height = win.winfo_screenheight()
+        win.overrideredirect(True)
+        win.geometry(f"{width}x{height}+0+0")
+        win.attributes("-topmost", True)
+        key = "#010203"  # colour made see-through on Windows
+        win.configure(bg=key)
+        if sys.platform == "win32":
+            try:
+                win.attributes("-transparentcolor", key)
+            except Exception:
+                pass
+            self._click_through(win)
+        canvas = tk.Canvas(win, bg=key, highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        self._rects = []
+        for i, shade in enumerate(self.SHADES):
+            inset = i * 3
+            rect = canvas.create_rectangle(
+                inset, inset, width - inset, height - inset,
+                outline=shade, width=3)
+            self._rects.append(rect)
+        self._canvas = canvas
+        label = tk.Label(win, text="  DESKPILOT IS CONTROLLING  ",
+                         font=("Consolas", 11, "bold"), fg="#00d4ff",
+                         bg="#05080f")
+        label.place(relx=0.5, y=14, anchor="n")
+
+    def _click_through(self, win):
+        """Windows: let clicks pass through, never steal focus."""
+        try:
+            import ctypes
+
+            hwnd = win.winfo_id()
+            user32 = ctypes.windll.user32
+            get_long = getattr(user32, "GetWindowLongPtrW",
+                               user32.GetWindowLongW)
+            set_long = getattr(user32, "SetWindowLongPtrW",
+                               user32.SetWindowLongW)
+            style = get_long(hwnd, -20)  # GWL_EXSTYLE
+            # WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE
+            set_long(hwnd, -20, style | 0x20 | 0x80000 | 0x8000000)
+        except Exception:
+            pass
+
+    def _pulse(self):
+        if self.win is None:
+            return
+        self._phase = (self._phase + 1) % len(self.SHADES)
+        try:
+            for i, rect in enumerate(self._rects):
+                shade = self.SHADES[(i + self._phase) % len(self.SHADES)]
+                self._canvas.itemconfigure(rect, outline=shade)
+        except Exception:
+            pass
+        self._pulse_job = self.root.after(90, self._pulse)
+
+
 class DeskPilotApp:
     def __init__(self, root):
         self.root = root
@@ -44,6 +148,7 @@ class DeskPilotApp:
         self._lines = queue.Queue()
         self._running = False
         self._stopping = False
+        self.glow = GlowOverlay(root)
 
         header = tk.Frame(root, bg=BG)
         header.pack(fill="x", padx=16, pady=(14, 2))
@@ -210,6 +315,7 @@ class DeskPilotApp:
             return
         self._running = True
         self._stopping = False
+        self.glow.show()
         self.run_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self._set_status("Working...", CYAN)
@@ -246,6 +352,7 @@ class DeskPilotApp:
         self._stopping = False
         self._proc = None
         self._running = False
+        self.glow.hide()
         self.run_btn.configure(state="normal")
         self.stop_btn.configure(state="disabled")
         if stopping:
@@ -287,6 +394,7 @@ class DeskPilotApp:
                 pass
 
     def _on_close(self):
+        self.glow.hide()
         if self._proc is not None:
             try:
                 self._proc.terminate()
