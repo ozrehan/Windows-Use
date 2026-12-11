@@ -107,8 +107,15 @@ if exist .installed (
 )
 if "%NEED_INSTALL%"=="1" (
   echo Installing windows-use. First run takes a few minutes, please wait...
-  .venv\Scripts\python.exe -m pip install --upgrade pip
-  .venv\Scripts\python.exe -m pip install windows-use pyautogui groq google-genai
+  call :ensure_pip
+  if errorlevel 1 (
+    echo Could not repair pip in the app environment.
+    echo Delete the .venv folder in this folder, then double-click
+    echo this file again to rebuild it.
+    exit /b 1
+  )
+  !PIPCMD! --upgrade pip
+  !PIPCMD! windows-use pyautogui groq google-genai
   if errorlevel 1 (
     echo windows-use failed to install. Check your internet,
     echo then double-click this file again to retry.
@@ -123,6 +130,25 @@ if "%NEED_INSTALL%"=="1" (
   echo ok > .installed
 )
 echo Package ready.
+exit /b 0
+
+REM ---------- pip inside the app environment ----------
+REM Some Python installs create the environment without pip.
+REM Repair it, or install through the system pip aimed at the
+REM environment. Sets PIPCMD to the working install command.
+:ensure_pip
+set PIPCMD=.venv\Scripts\python.exe -m pip install
+.venv\Scripts\python.exe -m pip --version >nul 2>&1
+if not errorlevel 1 exit /b 0
+echo The app environment is missing pip. Repairing it...
+.venv\Scripts\python.exe -m ensurepip --upgrade >nul 2>&1
+.venv\Scripts\python.exe -m pip --version >nul 2>&1
+if not errorlevel 1 exit /b 0
+%PYCMD% -m pip --version >nul 2>&1
+if errorlevel 1 %PYCMD% -m ensurepip --upgrade >nul 2>&1
+%PYCMD% -m pip --version >nul 2>&1
+if errorlevel 1 exit /b 1
+set PIPCMD=%PYCMD% -m pip install --python .venv\Scripts\python.exe
 exit /b 0
 
 REM ---------- Import check, one package at a time ----------
