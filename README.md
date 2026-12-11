@@ -27,7 +27,11 @@ a person would.
    it if missing), and the qwen2.5 model. Nothing is manual.
    Later runs are fast: finished steps are skipped.
 3. The DeskPilot window opens. Type a task, press **Run**, watch it
-   work. Press **Stop** any time to stop it for real.
+   work. While DeskPilot is in control, a **blue glow frames the
+   whole screen** with a "DESKPILOT IS CONTROLLING" label, so it is
+   always obvious the AI is clicking and typing. The glow is
+   click-through and disappears the moment the task ends. Press
+   **Stop** any time to stop it for real.
 
 If a setup step fails, the window says so in plain words and stops —
 it never pretends the setup worked. Fix the message, then
