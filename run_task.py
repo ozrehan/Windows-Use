@@ -370,6 +370,14 @@ agent = Agent(
     use_annotation=USE_ANNOTATION,  # True: label buttons on screenshots
     use_accessibility=True,  # read the screen as text via Windows
     max_steps=MAX_STEPS,
+    instructions=[
+        "Always maximize every app window you open so it fills the "
+        "whole screen before working in it.",
+        "The user's task may contain spelling mistakes. Understand "
+        "what they meant and do that.",
+        "Work step by step until the task is fully done, then finish. "
+        "Do not stop after only opening an app.",
+    ],
 )
 
 # Heartbeat: the first model call can take a minute or two, and the
@@ -381,8 +389,7 @@ _stop_heartbeat = threading.Event()
 def _heartbeat():
     while not _stop_heartbeat.wait(30):
         print(
-            "Still working... waiting for the model to answer. "
-            "This is normal on the first step.",
+            "Still working... waiting for the model to answer.",
             flush=True,
         )
 
