@@ -25,9 +25,12 @@ APPS = {
     "google chrome": "chrome.exe",
     "edge": "msedge.exe",
     "microsoft edge": "msedge.exe",
-    "word": "winword.exe",
-    "excel": "excel.exe",
-    "powerpoint": "powerpnt.exe",
+    "word": 'start "" winword',
+    "microsoft word": 'start "" winword',
+    "excel": 'start "" excel',
+    "microsoft excel": 'start "" excel',
+    "powerpoint": 'start "" powerpnt',
+    "microsoft powerpoint": 'start "" powerpnt',
     "cmd": "cmd.exe",
     "command prompt": "cmd.exe",
     "terminal": "wt.exe",
@@ -56,8 +59,11 @@ TITLES = {
     "edge": "Edge",
     "microsoft edge": "Edge",
     "word": "Word",
+    "microsoft word": "Word",
     "excel": "Excel",
+    "microsoft excel": "Excel",
     "powerpoint": "PowerPoint",
+    "microsoft powerpoint": "PowerPoint",
     "cmd": "Command Prompt",
     "command prompt": "Command Prompt",
     "terminal": "Terminal",
@@ -111,9 +117,22 @@ def _open(name):
     if not cmd:
         return (False, "")
     try:
-        subprocess.Popen(cmd, shell=True)
+        proc = subprocess.Popen(cmd, shell=True,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE)
     except Exception as exc:  # noqa: BLE001 - report it, don't crash
         return (True, f"Could not open {name}: {exc}")
+    # A missing program fails at once; a real app keeps running (or
+    # its launcher exits cleanly). Only claim success when it is true.
+    time.sleep(0.4)
+    code = proc.poll()
+    if code not in (None, 0):
+        try:
+            detail = proc.stderr.read().decode(errors="replace").strip()
+        except Exception:
+            detail = ""
+        first = detail.splitlines()[0] if detail else f"exit code {code}"
+        return (True, f"Could not open {name}: {first}")
     return (True, f"Opened {name}.")
 
 
