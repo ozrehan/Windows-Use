@@ -36,29 +36,35 @@ FONT_BIG = ("Consolas", 20, "bold")
 class GlowOverlay:
     """Blue glow border around the screen while DeskPilot is in control.
 
-    Like the indicator you see when an AI takes over the screen: a
-    glowing blue frame plus a small label, so it is always obvious
-    DeskPilot is clicking and typing. Click-through and never takes
-    focus, so it never gets in the way of the task itself.
+    Four thin glowing strips hug the screen edges, like the frame
+    Gemini shows when it takes over, plus a small label. The strips
+    never cover the middle of the screen, so your clicks always land
+    on your apps - the glow can never lock you out.
     """
 
     # Outer to inner: deep blue fading up to bright cyan.
     SHADES = ("#001a4d", "#0033aa", "#0066ff", "#0099ff",
               "#00bbff", "#00d4ff")
+    THICK = 18
 
     def __init__(self, root):
         self.root = root
-        self.win = None
+        self.wins = []
+        self._lines = []  # (canvas, item, shade index)
         self._pulse_job = None
         self._phase = 0
 
+    @property
+    def win(self):
+        return self.wins[0] if self.wins else None
+
     def show(self):
-        if self.win is not None:
+        if self.wins:
             return
         try:
             self._build()
         except Exception:
-            self.win = None  # the glow must never break a task
+            self.hide()  # the glow must never break a task
             return
         self._pulse()
 
@@ -69,43 +75,56 @@ class GlowOverlay:
             except Exception:
                 pass
             self._pulse_job = None
-        if self.win is not None:
+        for win in self.wins:
             try:
-                self.win.destroy()
+                win.destroy()
             except Exception:
                 pass
-            self.win = None
+        self.wins = []
+        self._lines = []
+
+    def _strip(self, x, y, w, h, horizontal):
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.geometry(f"{w}x{h}+{x}+{y}")
+        win.attributes("-topmost", True)
+        win.configure(bg=self.SHADES[0])
+        canvas = tk.Canvas(win, bg=self.SHADES[0], highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        for i, shade in enumerate(self.SHADES):
+            off = i * 3 + 1
+            if horizontal:
+                item = canvas.create_line(0, off, w, off, fill=shade, width=3)
+            else:
+                item = canvas.create_line(off, 0, off, h, fill=shade, width=3)
+            self._lines.append((canvas, item, i))
+        if sys.platform == "win32":
+            self._click_through(win)
+        self.wins.append(win)
 
     def _build(self):
-        win = tk.Toplevel(self.root)
-        self.win = win
-        width = win.winfo_screenwidth()
-        height = win.winfo_screenheight()
-        win.overrideredirect(True)
-        win.geometry(f"{width}x{height}+0+0")
-        win.attributes("-topmost", True)
-        key = "#010203"  # colour made see-through on Windows
-        win.configure(bg=key)
+        probe = tk.Toplevel(self.root)
+        width = probe.winfo_screenwidth()
+        height = probe.winfo_screenheight()
+        probe.destroy()
+        t = self.THICK
+        self._strip(0, 0, width, t, True)             # top
+        self._strip(0, height - t, width, t, True)    # bottom
+        self._strip(0, t, t, height - 2 * t, False)   # left
+        self._strip(width - t, t, t, height - 2 * t, False)  # right
+        label = tk.Toplevel(self.root)
+        label.overrideredirect(True)
+        label.attributes("-topmost", True)
+        label.configure(bg="#05080f")
+        tk.Label(label,
+                 text="  DESKPILOT IS CONTROLLING - press Esc to stop  ",
+                 font=("Consolas", 11, "bold"), fg="#00d4ff",
+                 bg="#05080f").pack()
+        label.update_idletasks()
+        label.geometry(f"+{(width - label.winfo_reqwidth()) // 2}+{t + 4}")
         if sys.platform == "win32":
-            try:
-                win.attributes("-transparentcolor", key)
-            except Exception:
-                pass
-            self._click_through(win)
-        canvas = tk.Canvas(win, bg=key, highlightthickness=0)
-        canvas.pack(fill="both", expand=True)
-        self._rects = []
-        for i, shade in enumerate(self.SHADES):
-            inset = i * 3
-            rect = canvas.create_rectangle(
-                inset, inset, width - inset, height - inset,
-                outline=shade, width=3)
-            self._rects.append(rect)
-        self._canvas = canvas
-        label = tk.Label(win, text="  DESKPILOT IS CONTROLLING  ",
-                         font=("Consolas", 11, "bold"), fg="#00d4ff",
-                         bg="#05080f")
-        label.place(relx=0.5, y=14, anchor="n")
+            self._click_through(label)
+        self.wins.append(label)
 
     def _click_through(self, win):
         """Windows: let clicks pass through, never steal focus."""
@@ -125,16 +144,66 @@ class GlowOverlay:
             pass
 
     def _pulse(self):
-        if self.win is None:
+        if not self.wins:
             return
         self._phase = (self._phase + 1) % len(self.SHADES)
         try:
-            for i, rect in enumerate(self._rects):
+            for canvas, item, i in self._lines:
                 shade = self.SHADES[(i + self._phase) % len(self.SHADES)]
-                self._canvas.itemconfigure(rect, outline=shade)
+                canvas.itemconfigure(item, fill=shade)
         except Exception:
             pass
         self._pulse_job = self.root.after(90, self._pulse)
+
+
+class EmergencyStop:
+    """Global Esc key while a task runs: take back control instantly.
+
+    Registers a system-wide Esc hotkey only while DeskPilot is
+    working, so you can stop it from anywhere, whatever has focus.
+    """
+
+    def __init__(self, root, on_stop):
+        self.root = root
+        self.on_stop = on_stop
+        self._thread = None
+        self._thread_id = None
+
+    def start(self):
+        if sys.platform != "win32" or self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        if self._thread_id is not None:
+            try:
+                import ctypes
+
+                # WM_QUIT ends the hotkey thread's message loop.
+                ctypes.windll.user32.PostThreadMessageW(
+                    self._thread_id, 0x0012, 0, 0)
+            except Exception:
+                pass
+        self._thread = None
+        self._thread_id = None
+
+    def _run(self):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            self._thread_id = ctypes.windll.kernel32.GetCurrentThreadId()
+            if not user32.RegisterHotKey(None, 1, 0, 0x1B):  # plain Esc
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == 0x0312:  # WM_HOTKEY
+                    self.root.after(0, self.on_stop)
+            user32.UnregisterHotKey(None, 1)
+        except Exception:
+            pass
 
 
 class DeskPilotApp:
@@ -148,6 +217,7 @@ class DeskPilotApp:
         self._running = False
         self._stopping = False
         self.glow = GlowOverlay(root)
+        self.emergency = EmergencyStop(root, self.stop_task)
 
         header = tk.Frame(root, bg=BG)
         header.pack(fill="x", padx=16, pady=(14, 2))
@@ -315,10 +385,13 @@ class DeskPilotApp:
         self._running = True
         self._stopping = False
         self.glow.show()
+        self.emergency.start()
         self.run_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
         self._set_status("Working...", CYAN)
         self._write(f"\n>>> {task}\n")
+        self._write("Blue frame on: DeskPilot is controlling. "
+                    "Press Esc anytime to take back control.\n")
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
@@ -352,6 +425,7 @@ class DeskPilotApp:
         self._proc = None
         self._running = False
         self.glow.hide()
+        self.emergency.stop()
         self.run_btn.configure(state="normal")
         self.stop_btn.configure(state="disabled")
         if stopping:
@@ -394,6 +468,7 @@ class DeskPilotApp:
 
     def _on_close(self):
         self.glow.hide()
+        self.emergency.stop()
         if self._proc is not None:
             try:
                 self._proc.terminate()
