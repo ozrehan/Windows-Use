@@ -332,13 +332,13 @@ def _install_smooth_cursor():
             x0, y0 = pt.x, pt.y
             dist = ((x - x0) ** 2 + (y - y0) ** 2) ** 0.5
             if dist >= 8:
-                steps = max(8, min(30, int(dist / 40)))
+                steps = max(12, min(45, int(dist / 28)))
                 for i in range(1, steps + 1):
                     t = i / steps
                     ease = t * t * (3 - 2 * t)  # smoothstep
                     original(int(x0 + (x - x0) * ease),
                              int(y0 + (y - y0) * ease))
-                    time.sleep(0.012)
+                    time.sleep(0.016)
         except Exception:
             pass
         return original(x, y)
@@ -375,8 +375,19 @@ agent = Agent(
         "whole screen before working in it.",
         "The user's task may contain spelling mistakes. Understand "
         "what they meant and do that.",
-        "Work step by step until the task is fully done, then finish. "
-        "Do not stop after only opening an app.",
+        "When asked to write about a topic, compose the content "
+        "yourself with your own knowledge and type the composed "
+        "text. Never type the instruction itself.",
+        "Break big tasks into steps and keep going until the whole "
+        "task is fully done, even if it takes many steps. Do not "
+        "stop after only opening an app. If one way fails, try "
+        "another way instead of giving up.",
+        "Use the mouse visibly like a person: move the cursor to "
+        "each button or item, then click it. Prefer clicking "
+        "visible buttons over keyboard shortcuts when both work, "
+        "so the user can see you working.",
+        "When a task needs a file or picture from the internet, "
+        "download it to the Downloads folder first, then use it.",
     ],
 )
 
