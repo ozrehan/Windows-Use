@@ -13,6 +13,7 @@ Standard library only: tkinter + subprocess.
 """
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -521,6 +522,100 @@ class Voice:
             return False
 
 
+def click_coords_for_line(line):
+    """(x, y) when a log line is a mouse click/move, else None."""
+    if "Tool Call:" not in line:
+        return None
+    call = line.split("Tool Call:", 1)[1].strip()
+    if not call.startswith(("Click", "Move", "Drag")):
+        return None
+    m = re.search(r"x=(\d+),\s*y=(\d+)", call)
+    if not m:
+        m = re.search(r"\((\d+),\s*(\d+)\)", call)
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)))
+
+
+class ClickRipple:
+    """Expanding ring where DeskPilot clicks, so control is visible.
+
+    Drawn from the agent's own log coordinates. Click-through and
+    gone in half a second - it only shows, never blocks.
+    """
+
+    SIZE = 96
+
+    def __init__(self, root):
+        self.root = root
+        self.win = None
+        self._job = None
+        self._radius = 0
+
+    def show_at(self, x, y):
+        self.hide()
+        try:
+            win = tk.Toplevel(self.root)
+            self.win = win
+            half = self.SIZE // 2
+            win.overrideredirect(True)
+            win.geometry(f"{self.SIZE}x{self.SIZE}+{x - half}+{y - half}")
+            win.attributes("-topmost", True)
+            key = "#010203"
+            win.configure(bg=key)
+            if sys.platform == "win32":
+                try:
+                    win.attributes("-transparentcolor", key)
+                except Exception:
+                    pass
+                GlowOverlay._click_through(win)
+            self._canvas = tk.Canvas(win, width=self.SIZE,
+                                     height=self.SIZE, bg=key,
+                                     highlightthickness=0)
+            self._canvas.pack()
+            self._ring = self._canvas.create_oval(
+                half - 6, half - 6, half + 6, half + 6,
+                outline="#00d4ff", width=3)
+            self._dot = self._canvas.create_oval(
+                half - 3, half - 3, half + 3, half + 3,
+                fill="#4dd8ff", outline="")
+            self._radius = 6
+            self._grow()
+        except Exception:
+            self.hide()
+
+    def _grow(self):
+        if self.win is None:
+            return
+        self._radius += 6
+        half = self.SIZE // 2
+        if self._radius >= half - 2:
+            self.hide()
+            return
+        try:
+            r = self._radius
+            self._canvas.coords(self._ring, half - r, half - r,
+                                half + r, half + r)
+        except Exception:
+            self.hide()
+            return
+        self._job = self.root.after(45, self._grow)
+
+    def hide(self):
+        if self._job is not None:
+            try:
+                self.root.after_cancel(self._job)
+            except Exception:
+                pass
+            self._job = None
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+            self.win = None
+
+
 class DeskPilotApp:
     def __init__(self, root):
         self.root = root
@@ -534,6 +629,7 @@ class DeskPilotApp:
         self.glow = GlowOverlay(root)
         self.emergency = EmergencyStop(root, self.stop_task)
         self.bubble = StatusBubble(root)
+        self.ripple = ClickRipple(root)
         self.voice = Voice(root, self._on_voice_text, self._on_voice_status)
         self._voice_task = False
 
@@ -752,6 +848,9 @@ class DeskPilotApp:
             spoken = speak_text_for_line(line)
             if spoken and self.voice_on.get():
                 self.voice.speak(spoken)
+            coords = click_coords_for_line(line)
+            if coords:
+                self.ripple.show_at(*coords)
         if finished and self._running:
             self._finish()
         self.root.after(150, self._drain)
@@ -840,6 +939,7 @@ class DeskPilotApp:
     def _on_close(self):
         self.glow.hide()
         self.bubble.hide()
+        self.ripple.hide()
         self.emergency.stop()
         if self._proc is not None:
             try:
