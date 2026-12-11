@@ -48,13 +48,29 @@ APPS = {
 # window cannot be found, since a just-opened app is usually focused.
 TITLES = {
     "notepad": "Notepad",
+    "note pad": "Notepad",
     "calculator": "Calculator",
     "paint": "Paint",
     "chrome": "Chrome",
+    "google chrome": "Chrome",
     "edge": "Edge",
+    "microsoft edge": "Edge",
     "word": "Word",
     "excel": "Excel",
     "powerpoint": "PowerPoint",
+    "cmd": "Command Prompt",
+    "command prompt": "Command Prompt",
+    "terminal": "Terminal",
+    "powershell": "PowerShell",
+    "file explorer": "File Explorer",
+    "explorer": "File Explorer",
+    "settings": "Settings",
+    "spotify": "Spotify",
+    "whatsapp": "WhatsApp",
+    "vscode": "Visual Studio Code",
+    "visual studio code": "Visual Studio Code",
+    "task manager": "Task Manager",
+    "control panel": "Control Panel",
 }
 
 
@@ -108,14 +124,31 @@ def _open_and_type(name, text):
     if msg.startswith("Could not"):
         return (True, msg)
     time.sleep(1.5)  # let the window come up and take focus
-    _bring_to_front(name)
-    ok, typed = _type_text(text)
+    glided = _bring_to_front(name)
+    ok, typed = _type_text(text, glide=not glided)
     if not ok:
         return (True, msg)
     return (True, f"{msg} {typed}")
 
 
-def _type_text(text, prefix=""):
+def _glide_cursor(pyautogui, target=None):
+    """Move the cursor like a human hand, not a teleport.
+
+    Visual only: typing goes to the focused window wherever the
+    cursor is. But the user should SEE the cursor travel into the
+    app, the way it moves when they control it themselves.
+    """
+    try:
+        if target is None:
+            size = pyautogui.size()
+            target = (size[0] // 2, size[1] // 2)
+        pyautogui.moveTo(target[0], target[1], duration=0.4,
+                         tween=pyautogui.easeInOutQuad)
+    except Exception:
+        pass
+
+
+def _type_text(text, prefix="", glide=True):
     try:
         import pyautogui
     except Exception:
@@ -125,6 +158,8 @@ def _type_text(text, prefix=""):
             + "Typing needs pyautogui, which is not installed. "
             + "Run start-deskpilot.bat once to install it.",
         )
+    if glide:
+        _glide_cursor(pyautogui)
     try:
         pyautogui.typewrite(text, interval=0.02)
     except Exception as exc:  # noqa: BLE001 - report it, don't crash
@@ -133,10 +168,13 @@ def _type_text(text, prefix=""):
 
 
 def _bring_to_front(name):
-    """Best-effort: focus the app window before typing into it."""
+    """Best-effort: focus the app window before typing into it.
+
+    Returns True if the cursor already glided into the window.
+    """
     title = TITLES.get(name.lower())
     if not title:
-        return
+        return False
     try:
         import pyautogui
 
@@ -144,5 +182,8 @@ def _bring_to_front(name):
         if wins:
             wins[0].activate()
             time.sleep(0.3)
+            _glide_cursor(pyautogui, wins[0].center)
+            return True
     except Exception:
         pass
+    return False
