@@ -65,7 +65,7 @@ if CFG.get("telemetry", True) is False:
 # (that file is public on GitHub) - only in api_key.txt on this laptop.
 PROVIDER = str(CFG.get("provider", "auto")).lower()
 CLOUD_PROVIDER = str(CFG.get("cloud_provider", "groq")).lower()
-CLOUD_MODEL = CFG.get("cloud_model", "llama-3.3-70b-versatile")
+CLOUD_MODEL = CFG.get("cloud_model", "openai/gpt-oss-120b")
 
 ARGS = sys.argv[1:]
 if ARGS and ARGS[0] == "--vision":
