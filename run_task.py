@@ -64,8 +64,12 @@ if CFG.get("telemetry", True) is False:
 # needs internet and a free API key. The key never goes in config.json
 # (that file is public on GitHub) - only in api_key.txt on this laptop.
 PROVIDER = str(CFG.get("provider", "auto")).lower()
-CLOUD_PROVIDER = str(CFG.get("cloud_provider", "groq")).lower()
-CLOUD_MODEL = CFG.get("cloud_model", "openai/gpt-oss-120b")
+CLOUD_PROVIDER = str(CFG.get("cloud_provider", "google")).lower()
+CLOUD_MODEL = CFG.get("cloud_model", "gemini-2.5-flash")
+# Default model per cloud. Gemini's free limits fit the agent's big
+# screen prompts; Groq's free tier caps at 8k tokens a minute, which
+# a busy screen exceeds, so Groq suits simple tasks only.
+CLOUD_MODELS = {"groq": "openai/gpt-oss-120b", "google": "gemini-2.5-flash"}
 SMOOTH_CURSOR = CFG.get("smooth_cursor", True)
 
 ARGS = sys.argv[1:]
@@ -131,6 +135,28 @@ def _model_present(wanted):
     return wanted in names or (wanted + ":latest") in names
 
 
+def _model_supports_tools(wanted):
+    """True unless Ollama says the model cannot call tools.
+
+    Unknown answers count as True: only a definite no stops the run.
+    The local vision model cannot call tools, so without this check
+    vision mode fails three retries deep with a raw error.
+    """
+    try:
+        req = urllib.request.Request(
+            OLLAMA_URL.rstrip("/") + "/api/show",
+            data=json.dumps({"model": wanted}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            caps = json.load(resp).get("capabilities", [])
+        if not caps:
+            return True
+        return "tools" in caps
+    except Exception:
+        return True
+
+
 def _ensure_model(wanted):
     """Download the model once if it is missing, or explain why not.
 
@@ -161,21 +187,43 @@ def _ensure_model(wanted):
 
 
 API_KEY = _load_api_key()
-# Cloud applies to text mode. Vision mode stays on the local vision
-# model, which needs Ollama either way.
-USE_CLOUD = (not USE_VISION) and (
-    PROVIDER in ("groq", "google") or (PROVIDER == "auto" and bool(API_KEY))
+
+
+def _detect_provider(key):
+    """Which cloud a key belongs to, from its prefix.
+
+    Groq keys start with gsk_, Google AI Studio keys with AIza.
+    Paste either one in the window; DeskPilot picks the right cloud.
+    """
+    if key.startswith("gsk_"):
+        return "groq"
+    if key.startswith("AIza"):
+        return "google"
+    return CLOUD_PROVIDER
+
+
+ACTIVE_CLOUD = (
+    PROVIDER if PROVIDER in ("groq", "google") else _detect_provider(API_KEY)
 )
-ACTIVE_CLOUD = PROVIDER if PROVIDER in ("groq", "google") else CLOUD_PROVIDER
+# Vision needs a model that sees screenshots AND calls tools. Gemini
+# does both. The local vision model cannot call tools, so vision with
+# a Groq key (or no key) stays local and is checked before running.
+USE_CLOUD = (
+    PROVIDER in ("groq", "google")
+    or (PROVIDER == "auto" and bool(API_KEY))
+) and (not USE_VISION or ACTIVE_CLOUD == "google")
 
 if USE_CLOUD:
     if not API_KEY:
         print(f"Cloud mode needs a free API key for {ACTIVE_CLOUD}.")
-        print("Get one, then paste it into a file called api_key.txt")
-        print("in this folder. Never put the key in config.json -")
-        print("that file is public on GitHub.")
+        print("Get one, then paste it in the Cloud key box in the")
+        print("DeskPilot window and press Save key. Never put the key")
+        print("in config.json - that file is public on GitHub.")
         raise SystemExit(1)
-    ACTIVE_MODEL = CLOUD_MODEL
+    if PROVIDER in ("groq", "google") and CFG.get("cloud_model"):
+        ACTIVE_MODEL = CFG["cloud_model"]
+    else:
+        ACTIVE_MODEL = CLOUD_MODELS.get(ACTIVE_CLOUD, "gemini-2.5-flash")
 else:
     # Ollama must be answering before the agent starts, or every step
     # fails. If it is down, try to start it ourselves before giving up,
@@ -204,9 +252,19 @@ else:
     ACTIVE_MODEL = VISION_MODEL if USE_VISION else MODEL
     if not _ensure_model(ACTIVE_MODEL):
         raise SystemExit(1)
+    if USE_VISION and not _model_supports_tools(ACTIVE_MODEL):
+        print(f"Vision mode cannot work with {ACTIVE_MODEL}: it does")
+        print("not support tool calling, so it cannot click or type.")
+        print("Untick Vision to use the cloud model, or paste a free")
+        print("Google Gemini key (aistudio.google.com) in the window")
+        print("for cloud vision that can control apps.")
+        raise SystemExit(1)
 
 print(f"Task: {TASK}")
-if USE_VISION:
+if USE_VISION and USE_CLOUD:
+    print(f"Vision mode: {ACTIVE_CLOUD} {ACTIVE_MODEL} seeing screenshots.")
+    print("Big model, fast, and it can see apps the text list cannot.")
+elif USE_VISION:
     print(f"Vision mode: seeing screenshots with {ACTIVE_MODEL}. Slower,")
     print("but it can see apps the text list cannot.")
 elif USE_CLOUD:
