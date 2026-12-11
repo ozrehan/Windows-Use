@@ -52,7 +52,7 @@ Prefer the terminal? The same engine runs from the command line:
 
 Settings live in `config.json`: provider (`auto` — cloud when an
 `api_key.txt` is present, else local), cloud model
-(`llama-3.3-70b-versatile` on Groq), local chat model (`qwen2.5:3b`),
+(`openai/gpt-oss-120b` on Groq), local chat model (`qwen2.5:3b`),
 vision model (`qwen2.5vl:3b`), vision off by default, fast path on,
 flash mode, max 25 steps, telemetry off. Edit it and restart — no
 code changes needed. The local chat model is qwen2.5 3B on purpose:
@@ -103,7 +103,7 @@ it can help accuracy on cluttered screens.
 
 The local model (qwen2.5 3B) is small, so it is limited and slow on a
 laptop graphics card. A cloud model is much bigger and faster:
-**Groq's Llama 3.3 70B** by default, or Google Gemini if you prefer.
+**GPT-OSS 120B on Groq** by default, or Google Gemini if you prefer.
 The free tiers are generous, but not unlimited — they have rate
 limits, and they need internet. Screen contents go to the cloud
 provider while a task runs.
