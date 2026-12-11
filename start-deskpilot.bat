@@ -108,7 +108,7 @@ if exist .installed (
 if "%NEED_INSTALL%"=="1" (
   echo Installing windows-use. First run takes a few minutes, please wait...
   .venv\Scripts\python.exe -m pip install --upgrade pip
-  .venv\Scripts\python.exe -m pip install windows-use pyautogui
+  .venv\Scripts\python.exe -m pip install windows-use pyautogui groq google-genai
   if errorlevel 1 (
     echo windows-use failed to install. Check your internet,
     echo then double-click this file again to retry.
@@ -127,7 +127,7 @@ exit /b 0
 
 REM ---------- Import check, one package at a time ----------
 :check_imports
-for %%M in (windows_use pyautogui) do (
+for %%M in (windows_use pyautogui groq google.genai) do (
   .venv\Scripts\python.exe -c "import %%M" >nul 2>&1
   if errorlevel 1 (
     echo The package %%M did not import. Here is the exact error:
