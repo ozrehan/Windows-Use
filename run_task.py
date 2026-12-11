@@ -103,16 +103,26 @@ if CFG.get("quick_actions", True):
         print(f"Done in {time.time() - _started:.1f} seconds.")
         raise SystemExit(0)
 
-def _load_api_key():
-    """The cloud API key: env var first, then api_key.txt next to this file."""
-    key = os.environ.get("DESKPILOT_API_KEY", "").strip()
-    if key:
-        return key
+def _load_api_keys():
+    """All saved cloud keys by provider: env var, then api_key.txt.
+
+    api_key.txt holds one key per line, so a Google key and a Groq
+    key can live together: DeskPilot uses the best one first and
+    falls back automatically - paste each key once, never swap again.
+    """
+    keys = {}
+    env_key = os.environ.get("DESKPILOT_API_KEY", "").strip()
+    if env_key:
+        keys[_detect_provider(env_key)] = env_key
     try:
         with open(os.path.join(HERE, "api_key.txt"), encoding="utf-8") as f:
-            return f.read().strip()
+            for line in f:
+                key = line.strip()
+                if key:
+                    keys.setdefault(_detect_provider(key), key)
     except Exception:
-        return ""
+        pass
+    return keys
 
 
 def _ollama_up():
@@ -186,9 +196,6 @@ def _ensure_model(wanted):
     return False
 
 
-API_KEY = _load_api_key()
-
-
 def _detect_provider(key):
     """Which cloud a key belongs to, from its prefix.
 
@@ -202,16 +209,31 @@ def _detect_provider(key):
     return CLOUD_PROVIDER
 
 
-ACTIVE_CLOUD = (
-    PROVIDER if PROVIDER in ("groq", "google") else _detect_provider(API_KEY)
-)
-# Vision needs a model that sees screenshots AND calls tools. Gemini
-# does both. The local vision model cannot call tools, so vision with
-# a Groq key (or no key) stays local and is checked before running.
-USE_CLOUD = (
-    PROVIDER in ("groq", "google")
-    or (PROVIDER == "auto" and bool(API_KEY))
-) and (not USE_VISION or ACTIVE_CLOUD == "google")
+API_KEYS = _load_api_keys()
+
+# Brain candidates in order: best first, automatic fallback when a
+# free limit is hit, so one saved key setup works forever. Gemini
+# Flash first (smartest free brain, huge token limit, sees
+# screenshots), then Flash-Lite (its own separate free quota), then
+# Groq as last backup. Vision drops Groq: it cannot see screenshots
+# and call tools at the same time.
+CANDIDATES = []
+if PROVIDER in ("groq", "google"):
+    _model = CFG.get("cloud_model") or CLOUD_MODELS[PROVIDER]
+    CANDIDATES = [(PROVIDER, _model, API_KEYS.get(PROVIDER, ""))]
+elif PROVIDER == "auto":
+    if API_KEYS.get("google"):
+        CANDIDATES.append(("google", "gemini-2.5-flash", API_KEYS["google"]))
+        CANDIDATES.append(
+            ("google", "gemini-2.5-flash-lite", API_KEYS["google"]))
+    if API_KEYS.get("groq") and not USE_VISION:
+        CANDIDATES.append(
+            ("groq", CLOUD_MODELS["groq"], API_KEYS["groq"]))
+
+USE_CLOUD = bool(CANDIDATES)
+ACTIVE_CLOUD = CANDIDATES[0][0] if CANDIDATES else CLOUD_PROVIDER
+ACTIVE_MODEL = CANDIDATES[0][1] if CANDIDATES else MODEL
+API_KEY = CANDIDATES[0][2] if CANDIDATES else ""
 
 if USE_CLOUD:
     if not API_KEY:
@@ -220,10 +242,6 @@ if USE_CLOUD:
         print("DeskPilot window and press Save key. Never put the key")
         print("in config.json - that file is public on GitHub.")
         raise SystemExit(1)
-    if PROVIDER in ("groq", "google") and CFG.get("cloud_model"):
-        ACTIVE_MODEL = CFG["cloud_model"]
-    else:
-        ACTIVE_MODEL = CLOUD_MODELS.get(ACTIVE_CLOUD, "gemini-2.5-flash")
 else:
     # Ollama must be answering before the agent starts, or every step
     # fails. If it is down, try to start it ourselves before giving up,
@@ -284,13 +302,25 @@ else:
     print("happens: what the agent is thinking, and every click or keypress.")
 print()
 
+_CLOUD_CLASSES = {}
 try:
     from windows_use import Agent
 
-    if USE_CLOUD and ACTIVE_CLOUD == "google":
-        from windows_use.providers.google import ChatGoogle as _ChatCloud
-    elif USE_CLOUD:
-        from windows_use.providers.groq import ChatGroq as _ChatCloud
+    if USE_CLOUD:
+        try:
+            from windows_use.providers.google import ChatGoogle
+
+            _CLOUD_CLASSES["google"] = ChatGoogle
+        except Exception:
+            pass
+        try:
+            from windows_use.providers.groq import ChatGroq
+
+            _CLOUD_CLASSES["groq"] = ChatGroq
+        except Exception:
+            pass
+        if ACTIVE_CLOUD not in _CLOUD_CLASSES:
+            raise ImportError(f"no provider class for {ACTIVE_CLOUD}")
     else:
         from windows_use.providers.ollama import ChatOllama
 except Exception as exc:  # noqa: BLE001 - plain message, not a traceback
@@ -359,37 +389,50 @@ try:
 except Exception:
     pass
 
-if USE_CLOUD:
-    llm = _ChatCloud(model=ACTIVE_MODEL, api_key=API_KEY)
-else:
-    llm = ChatOllama(model=ACTIVE_MODEL, host=OLLAMA_URL)
-agent = Agent(
-    llm=llm,
-    mode=MODE,  # flash: lightweight prompts, faster steps
-    use_vision=USE_VISION,  # True: screenshots go to the model
-    use_annotation=USE_ANNOTATION,  # True: label buttons on screenshots
-    use_accessibility=True,  # read the screen as text via Windows
-    max_steps=MAX_STEPS,
-    instructions=[
-        "Always maximize every app window you open so it fills the "
-        "whole screen before working in it.",
-        "The user's task may contain spelling mistakes. Understand "
-        "what they meant and do that.",
-        "When asked to write about a topic, compose the content "
-        "yourself with your own knowledge and type the composed "
-        "text. Never type the instruction itself.",
-        "Break big tasks into steps and keep going until the whole "
-        "task is fully done, even if it takes many steps. Do not "
-        "stop after only opening an app. If one way fails, try "
-        "another way instead of giving up.",
-        "Use the mouse visibly like a person: move the cursor to "
-        "each button or item, then click it. Prefer clicking "
-        "visible buttons over keyboard shortcuts when both work, "
-        "so the user can see you working.",
-        "When a task needs a file or picture from the internet, "
-        "download it to the Downloads folder first, then use it.",
-    ],
-)
+INSTRUCTIONS = [
+    "Always maximize every app window you open so it fills the "
+    "whole screen before working in it.",
+    "The user's task may contain spelling mistakes. Understand "
+    "what they meant and do that.",
+    "When asked to write about a topic, compose the content "
+    "yourself with your own knowledge and type the composed "
+    "text. Never type the instruction itself.",
+    "Break big tasks into steps and keep going until the whole "
+    "task is fully done, even if it takes many steps. Do not "
+    "stop after only opening an app. If one way fails, try "
+    "another way instead of giving up.",
+    "Use the mouse visibly like a person: move the cursor to "
+    "each button or item, then click it. Prefer clicking "
+    "visible buttons over keyboard shortcuts when both work, "
+    "so the user can see you working.",
+    "When a task needs a file or picture from the internet, "
+    "download it to the Downloads folder first, then use it.",
+]
+
+
+def _is_quota_error(error):
+    text = str(error or "").lower()
+    return any(mark in text for mark in (
+        "429", "resource_exhausted", "rate_limit", "rate limit",
+        "quota", "too many requests"))
+
+
+def _run_once(provider, model, key, task):
+    if USE_CLOUD:
+        llm = _CLOUD_CLASSES[provider](model=model, api_key=key)
+    else:
+        llm = ChatOllama(model=model, host=OLLAMA_URL)
+    agent = Agent(
+        llm=llm,
+        mode=MODE,  # flash: lightweight prompts, faster steps
+        use_vision=USE_VISION,  # True: screenshots go to the model
+        use_annotation=USE_ANNOTATION,
+        use_accessibility=True,  # read the screen as text via Windows
+        max_steps=MAX_STEPS,
+        instructions=INSTRUCTIONS,
+    )
+    return agent.invoke(task=task)
+
 
 # Heartbeat: the first model call can take a minute or two, and the
 # agent prints nothing until it answers. Without this the log looks
@@ -407,7 +450,29 @@ def _heartbeat():
 
 threading.Thread(target=_heartbeat, daemon=True).start()
 try:
-    result = agent.invoke(task=TASK)
+    attempts = CANDIDATES if USE_CLOUD else [("local", ACTIVE_MODEL, "")]
+    result = None
+    for index, (provider, model, key) in enumerate(attempts):
+        if USE_CLOUD and provider not in _CLOUD_CLASSES:
+            continue
+        task = TASK
+        if index > 0:
+            # A free limit stopped the previous brain mid-task. The
+            # agent sees the current screen, so it can pick up where
+            # things stand instead of starting over blindly.
+            task = (
+                TASK + " (Note: a previous attempt was interrupted "
+                "by a rate limit. Look at the current screen, keep "
+                "what is already done, and finish the task.)")
+        result = _run_once(provider, model, key, task)
+        error = getattr(result, "error", None)
+        if _is_quota_error(error) and index + 1 < len(attempts):
+            nxt = attempts[index + 1]
+            print(f"Free limit hit on {provider} {model}. Switching "
+                  f"to {nxt[0]} {nxt[1]} automatically - no key "
+                  "change needed.", flush=True)
+            continue
+        break
 finally:
     _stop_heartbeat.set()
 
