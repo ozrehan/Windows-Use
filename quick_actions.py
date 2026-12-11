@@ -10,6 +10,7 @@ Only handles tasks it understands. Anything else returns
 
 Windows only. On any other system every call returns not-handled.
 """
+import difflib
 import os
 import re
 import subprocess
@@ -89,16 +90,28 @@ def try_quick(task):
     if os.name != "nt":
         return (False, "")
     text = task.strip()
-    m = re.match(r"open\s+(.+?)\s+and\s+type\s+(.+)$", text, re.IGNORECASE)
+    # Spelling mistakes are normal: accept close variants of the
+    # keywords, and fuzzy-match the app name below.
+    m = re.match(r"(?:open|opn|launch|start)\s+(.+?)\s+and\s+"
+                 r"(?:type|typ|write|rite)\s+(.+)$", text, re.IGNORECASE)
     if m:
         return _open_and_type(m.group(1).strip(), _clean_type_text(m.group(2)))
-    m = re.match(r"open\s+(.+)$", text, re.IGNORECASE)
+    m = re.match(r"(?:open|opn|launch|start)\s+(.+)$", text, re.IGNORECASE)
     if m:
         return _open(m.group(1).strip())
-    m = re.match(r"type\s+(.+)$", text, re.IGNORECASE)
+    m = re.match(r"(?:type|typ)\s+(.+)$", text, re.IGNORECASE)
     if m:
         return _type_text(_clean_type_text(m.group(1)))
     return (False, "")
+
+
+def _resolve_app(name):
+    """Canonical app name, tolerating spelling mistakes."""
+    key = name.lower().strip()
+    if key in APPS:
+        return key
+    close = difflib.get_close_matches(key, APPS.keys(), n=1, cutoff=0.72)
+    return close[0] if close else None
 
 
 def _clean_type_text(text):
@@ -113,9 +126,10 @@ def _clean_type_text(text):
 
 
 def _open(name):
-    cmd = APPS.get(name.lower())
-    if not cmd:
+    canonical = _resolve_app(name)
+    if not canonical:
         return (False, "")
+    cmd = APPS[canonical]
     try:
         proc = subprocess.Popen(cmd, shell=True,
                                 stdout=subprocess.DEVNULL,
@@ -191,7 +205,8 @@ def _bring_to_front(name):
 
     Returns True if the cursor already glided into the window.
     """
-    title = TITLES.get(name.lower())
+    canonical = _resolve_app(name)
+    title = TITLES.get(canonical) if canonical else None
     if not title:
         return False
     try:
@@ -200,6 +215,10 @@ def _bring_to_front(name):
         wins = pyautogui.getWindowsWithTitle(title)
         if wins:
             wins[0].activate()
+            try:
+                wins[0].maximize()  # full screen, like the user asked
+            except Exception:
+                pass
             time.sleep(0.3)
             _glide_cursor(pyautogui, wins[0].center)
             return True
