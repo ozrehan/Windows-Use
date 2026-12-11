@@ -136,7 +136,7 @@ class DeskPilotApp:
 
     def _footer_text(self):
         if self._has_key():
-            model = "llama-3.3-70b-versatile"
+            model = "openai/gpt-oss-120b"
             provider = "groq"
             try:
                 with open(os.path.join(HERE, "config.json"),
