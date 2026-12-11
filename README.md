@@ -47,6 +47,23 @@ Type a task in the window, for example:
 
 Start with harmless tasks and watch it work before giving it anything
 important. The agent clicks and types directly on your computer.
+Spelling mistakes are fine — DeskPilot understands what you meant.
+
+While it works, a glowing blue frame hugs the edges of your screen
+and a floating bubble at the top says what it is doing ("Opening
+Excel for you..."), so you always know it is in control. Apps open
+full screen. Press **Esc** at any moment to take back control
+instantly, or use the Stop button.
+
+## Voice — talk to it, it talks back
+
+Press **Talk**, say your task ("open WhatsApp and message Jashwanth
+hi"), press Talk again. DeskPilot hears you with a speech model
+running on your own laptop (faster-whisper, downloaded once on first
+use), runs the task, and speaks the result back in a natural voice.
+Untick **Voice replies** to silence it. Voice packages install
+automatically on first setup; if they ever fail, text mode keeps
+working and the window says so.
 
 Prefer the terminal? The same engine runs from the command line:
 
