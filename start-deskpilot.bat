@@ -130,6 +130,16 @@ if "%NEED_INSTALL%"=="1" (
   echo ok > .installed
 )
 echo Package ready.
+if not exist .installed-voice (
+  .venv\Scripts\python.exe -c "import faster_whisper" >nul 2>&1
+  if errorlevel 1 (
+    echo Installing voice packages for talking and listening...
+    call :ensure_pip
+    !PIPCMD! faster-whisper sounddevice edge-tts pyttsx3
+  )
+  .venv\Scripts\python.exe -c "import faster_whisper" >nul 2>&1
+  if not errorlevel 1 echo ok > .installed-voice
+)
 exit /b 0
 
 REM ---------- pip inside the app environment ----------
