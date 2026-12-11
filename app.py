@@ -11,6 +11,7 @@ has no stop button of its own - this window is what provides one.
 Runs on Windows only (Windows-Use needs Windows UI Automation).
 Standard library only: tkinter + subprocess.
 """
+import json
 import os
 import queue
 import subprocess
@@ -38,7 +39,7 @@ class DeskPilotApp:
         self.root = root
         self.root.title("DeskPilot - AI that runs your Windows")
         self.root.configure(bg=BG)
-        self.root.minsize(760, 520)
+        self.root.minsize(760, 560)
         self._proc = None
         self._lines = queue.Queue()
         self._running = False
@@ -80,19 +81,37 @@ class DeskPilotApp:
                                   state="disabled")
         self.stop_btn.pack(side="left", padx=(8, 0), ipady=6)
 
+        # Cloud key: paste a free Groq/Gemini key once and DeskPilot
+        # saves it to api_key.txt itself. The key stays on this laptop
+        # only - it is never put in config.json (public on GitHub).
+        key_row = tk.Frame(root, bg=BG)
+        key_row.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(key_row, text="Cloud key:", font=FONT, fg=MUTED,
+                 bg=BG).pack(side="left")
+        self.key_entry = tk.Entry(key_row, font=FONT, bg=PANEL, fg=TEXT,
+                                  insertbackground=CYAN, relief="flat",
+                                  show="*")
+        self.key_entry.pack(side="left", fill="x", expand=True,
+                            padx=(8, 0), ipady=6)
+        self.key_entry.bind("<Return>", lambda e: self._save_key())
+        tk.Button(key_row, text=" Save key ", font=FONT, bg=PANEL,
+                  fg=CYAN, relief="flat", activebackground=PANEL,
+                  activeforeground=CYAN,
+                  command=self._save_key).pack(side="left", padx=(8, 0),
+                                               ipady=4)
+        self.key_status = tk.Label(key_row, text="", font=FONT,
+                                   fg=GREEN, bg=BG)
+        self.key_status.pack(side="left", padx=(8, 0))
+
         self.log = scrolledtext.ScrolledText(
             root, font=FONT, bg=PANEL, fg=TEXT, relief="flat",
             insertbackground=CYAN, state="disabled")
         self.log.pack(fill="both", expand=True, padx=16, pady=(0, 8))
 
-        tk.Label(root, text="Runs fully locally with Ollama qwen2.5. "
-                 "No account, no API key. Start with a harmless task, "
-                 "like opening Notepad. Tick Vision for apps the text "
-                 "list cannot see - it is slower and downloads the "
-                 "vision model once.",
-                 font=("Consolas", 9), fg=MUTED, bg=BG,
-                 wraplength=720, justify="left").pack(
-                     anchor="w", padx=16, pady=(0, 12))
+        self.footer = tk.Label(root, text=self._footer_text(),
+                               font=("Consolas", 9), fg=MUTED, bg=BG,
+                               wraplength=720, justify="left")
+        self.footer.pack(anchor="w", padx=16, pady=(0, 12))
 
         self.task.focus_set()
         self.root.after(150, self._drain)
@@ -106,6 +125,60 @@ class DeskPilotApp:
 
     def _set_status(self, text, color):
         self.status.configure(text=text, fg=color)
+
+    def _has_key(self):
+        try:
+            with open(os.path.join(HERE, "api_key.txt"),
+                      encoding="utf-8") as f:
+                return bool(f.read().strip())
+        except Exception:
+            return False
+
+    def _footer_text(self):
+        if self._has_key():
+            model = "llama-3.3-70b-versatile"
+            provider = "groq"
+            try:
+                with open(os.path.join(HERE, "config.json"),
+                          encoding="utf-8") as f:
+                    cfg = json.load(f)
+                model = cfg.get("cloud_model", model)
+                provider = cfg.get("cloud_provider", provider)
+            except Exception:
+                pass
+            return (f"Cloud mode: {provider} {model} - big model, fast. "
+                    "Needs internet; screen contents go to the cloud "
+                    "while a task runs. Start with a harmless task, "
+                    "like opening Notepad. Tick Vision for apps the "
+                    "text list cannot see - it uses the local vision "
+                    "model and is slower.")
+        return ("Local mode: Ollama qwen2.5, fully on this laptop. "
+                "For a much smarter, faster brain, paste a free Groq "
+                "key (console.groq.com) in the Cloud key box above "
+                "and press Save key. Start with a harmless task, "
+                "like opening Notepad. Tick Vision for apps the text "
+                "list cannot see - it is slower and downloads the "
+                "vision model once.")
+
+    def _save_key(self):
+        key = self.key_entry.get().strip()
+        if not key:
+            self.key_status.configure(text="Paste the key first.",
+                                      fg=RED)
+            return
+        try:
+            with open(os.path.join(HERE, "api_key.txt"), "w",
+                      encoding="utf-8") as f:
+                f.write(key + "\n")
+        except Exception as exc:  # noqa: BLE001 - show it, don't crash
+            self.key_status.configure(text=f"Could not save: {exc}",
+                                      fg=RED)
+            return
+        self.key_entry.delete(0, "end")
+        self.key_status.configure(text="Saved. Cloud mode on.", fg=GREEN)
+        self.footer.configure(text=self._footer_text())
+        self._write("Cloud key saved. The next task uses the big "
+                    "cloud model.\n")
 
     def run_task(self):
         if self._running:
