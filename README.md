@@ -55,8 +55,9 @@ Prefer the terminal? The same engine runs from the command line:
 ```
 
 Settings live in `config.json`: provider (`auto` — cloud when an
-`api_key.txt` is present, else local), cloud model
-(`openai/gpt-oss-120b` on Groq), local chat model (`qwen2.5:3b`),
+`api_key.txt` is present, else local; the key prefix picks Groq or
+Google), cloud model (`gemini-2.5-flash` on Google), local chat
+model (`qwen2.5:3b`),
 vision model (`qwen2.5vl:3b`), vision off by default, fast path on,
 flash mode, max 25 steps, telemetry off. Edit it and restart — no
 code changes needed. The local chat model is qwen2.5 3B on purpose:
@@ -94,39 +95,43 @@ interface — games, some canvas-based apps. For those, turn Vision on:
 - run `run_task.py --vision "your task"` from the terminal, or
 - set `"use_vision": true` in `config.json` to make it the default.
 
-Vision mode sends screenshots to a vision model (`qwen2.5vl:3b`,
-about 2 GB) instead of qwen2.5, because qwen2.5 can't see images.
-The first time you use it, DeskPilot downloads the vision model once
-— on a slow connection that takes a while, so leave it running. After
-that it just works. Vision is slower than text mode, so use it only
-when the text list can't see the app. Set `"use_annotation": true` in
+Vision mode sends screenshots to the cloud model instead of reading
+the screen as text. It needs a **Google Gemini key** (see the cloud
+section below): Gemini sees the screenshots and still clicks and
+types. The local vision model cannot call tools, so it cannot
+control apps — DeskPilot says so plainly instead of failing
+mid-task. Vision is slower than text mode, so use it only when the
+text list can't see the app. Set `"use_annotation": true` in
 `config.json` if you want the buttons labelled on the screenshots —
 it can help accuracy on cluttered screens.
 
 ## Better, faster model (cloud)
 
 The local model (qwen2.5 3B) is small, so it is limited and slow on a
-laptop graphics card. A cloud model is much bigger and faster:
-**GPT-OSS 120B on Groq** by default, or Google Gemini if you prefer.
-The free tiers are generous, but not unlimited — they have rate
-limits, and they need internet. Screen contents go to the cloud
-provider while a task runs.
+laptop graphics card. A cloud model is much bigger and faster.
+**Google Gemini 2.5 Flash** is the recommended brain: its free
+limits are big enough for the agent's screen prompts, and it can
+see screenshots for Vision mode. Groq's GPT-OSS 120B also works for
+simple tasks, but Groq's free tier caps at 8,000 tokens a minute
+and a busy screen (WhatsApp, a big web page) exceeds that, so
+multi-step tasks stop mid-way. Free tiers are not unlimited, they
+need internet, and screen contents go to the cloud provider while
+a task runs.
 
 To turn it on, one step:
 
-1. Get a free API key — Groq at console.groq.com, or Google Gemini
-   at aistudio.google.com.
+1. Get a free API key — Google Gemini at aistudio.google.com
+   (recommended), or Groq at console.groq.com.
 2. Paste the key into the **Cloud key** box in the DeskPilot window
    and press **Save key**. DeskPilot saves it to `api_key.txt`
-   itself. That is all: DeskPilot picks the cloud model
-   automatically when the key is saved, and falls back to the local
-   model when there is no key.
+   itself and recognises which cloud the key belongs to. That is
+   all: DeskPilot picks the cloud model automatically when the key
+   is saved, and falls back to the local model when there is no key.
 
 **Never put the key in `config.json`** — that file is public on
 GitHub. `api_key.txt` stays on your laptop only; never share it or
-commit it. To use Gemini instead of Groq, set `"cloud_provider":
-"google"` and `"cloud_model": "gemini-2.5-flash"` in `config.json`.
-Vision mode still uses the local vision model either way.
+commit it. Vision mode needs the Google key: the local vision
+model cannot call tools, so it cannot click or type.
 
 ## What it can do
 
