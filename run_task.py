@@ -22,6 +22,14 @@ import threading
 import time
 import urllib.request
 
+# The agent's log lines contain emoji. On a plain Windows console that
+# can crash the run, so force UTF-8 output with safe fallbacks.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -82,9 +90,34 @@ if CFG.get("quick_actions", True):
         raise SystemExit(0)
 
 # Ollama must be answering before the agent starts, or every step fails.
-try:
-    urllib.request.urlopen(OLLAMA_URL.rstrip("/") + "/api/tags", timeout=5)
-except Exception:
+# If it is down, try to start it ourselves before giving up, so this
+# error mostly never reaches the user.
+def _ollama_up():
+    try:
+        urllib.request.urlopen(OLLAMA_URL.rstrip("/") + "/api/tags", timeout=5)
+        return True
+    except Exception:
+        return False
+
+
+if not _ollama_up():
+    print("Ollama is not running. Starting it now...")
+    _spawned = False
+    try:
+        subprocess.Popen(
+            ["ollama", "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        _spawned = True
+    except FileNotFoundError:
+        pass  # not installed; the clear error below covers it
+    if _spawned:
+        for _ in range(15):
+            if _ollama_up():
+                break
+            time.sleep(1)
+if not _ollama_up():
     print("Ollama is not running. Double-click start-deskpilot.bat")
     print("again - it starts Ollama and checks the model for you.")
     raise SystemExit(1)
@@ -116,18 +149,21 @@ def _ensure_model(wanted):
     print(f"Model {wanted} is not downloaded yet.")
     print("Downloading it now, one time only. This can take a while")
     print("on a slow connection, so please wait.")
-    try:
-        pulled = subprocess.run(["ollama", "pull", wanted], check=False)
-    except FileNotFoundError:
-        print("The ollama command was not found. Run")
-        print("start-deskpilot.bat once so Ollama is installed,")
-        print("then try the task again.")
-        return False
-    if pulled.returncode != 0:
-        print(f"Could not download {wanted}. Check your")
-        print("internet, then try the task again.")
-        return False
-    return True
+    for attempt in (1, 2):  # one retry: a dropped download resumes
+        try:
+            pulled = subprocess.run(["ollama", "pull", wanted], check=False)
+        except FileNotFoundError:
+            print("The ollama command was not found. Run")
+            print("start-deskpilot.bat once so Ollama is installed,")
+            print("then try the task again.")
+            return False
+        if pulled.returncode == 0:
+            return True
+        if attempt == 1:
+            print("Download did not finish. Trying once more...")
+    print(f"Could not download {wanted}. Check your")
+    print("internet, then try the task again.")
+    return False
 
 
 if not _ensure_model(ACTIVE_MODEL):
@@ -147,8 +183,15 @@ print("is loading and thinking. Each step will appear below as it")
 print("happens: what the agent is thinking, and every click or keypress.")
 print()
 
-from windows_use import Agent
-from windows_use.providers.ollama import ChatOllama
+try:
+    from windows_use import Agent
+    from windows_use.providers.ollama import ChatOllama
+except Exception as exc:  # noqa: BLE001 - plain message, not a traceback
+    print("The agent package could not load, so the task cannot run.")
+    print(f"Detail: {exc}")
+    print("Run start-deskpilot.bat once so everything is installed,")
+    print("then try the task again.")
+    raise SystemExit(1)
 
 # Make sure the agent's step-by-step log is actually shown (INFO level).
 # Without this, a changed log setting could leave the log silent.
@@ -189,9 +232,19 @@ try:
     result = agent.invoke(task=TASK)
 finally:
     _stop_heartbeat.set()
+
+# Report the real outcome. A failed agent run must say so plainly and
+# exit non-zero, so the window shows Error instead of a false Done.
+_error = getattr(result, "error", None)
+_is_done = getattr(result, "is_done", None)
+_content = getattr(result, "content", None)
 print()
+if _error or _is_done is False:
+    print("Could not finish the task.")
+    if _error:
+        print(f"Reason: {_error}")
+    print("Try the task again with simpler words, or send this log to Lupus.")
+    raise SystemExit(1)
+if _content:
+    print(_content)
 print("Done.")
-try:
-    print(result.content)
-except Exception:
-    print(result)
