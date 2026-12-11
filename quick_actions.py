@@ -95,14 +95,38 @@ def try_quick(task):
     m = re.match(r"(?:open|opn|launch|start)\s+(.+?)\s+and\s+"
                  r"(?:type|typ|write|rite)\s+(.+)$", text, re.IGNORECASE)
     if m:
+        if _is_composition(m.group(2)):
+            # "write a paragraph on Abdul Kalam" means compose it,
+            # not type those exact words. The agent's brain does that.
+            return (False, "")
         return _open_and_type(m.group(1).strip(), _clean_type_text(m.group(2)))
     m = re.match(r"(?:open|opn|launch|start)\s+(.+)$", text, re.IGNORECASE)
     if m:
         return _open(m.group(1).strip())
-    m = re.match(r"(?:type|typ)\s+(.+)$", text, re.IGNORECASE)
+    m = re.match(r"(?:type|typ|write|rite)\s+(.+)$", text, re.IGNORECASE)
     if m:
+        if _is_composition(m.group(1)):
+            return (False, "")
         return _type_text(_clean_type_text(m.group(1)))
     return (False, "")
+
+
+def _is_composition(text):
+    """True when the user wants content composed, not typed literally.
+
+    "write a paragraph on Abdul Kalam", "an essay about my school",
+    "about India" - the agent must think and write it. Plain text
+    like "hello everyone" is typed exactly as given.
+    """
+    t = text.strip().lower().strip("\"'")
+    if re.match(r"(a|an|the)?\s*(paragraph|essay|poem|story|letter|"
+                r"speech|summary|description|note|article|email|message|"
+                r"application)\b.*\b(on|about)\b",
+                t):
+        return True
+    if t.startswith("about "):
+        return True
+    return False
 
 
 def _resolve_app(name):
