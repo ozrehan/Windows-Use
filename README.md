@@ -50,13 +50,15 @@ Prefer the terminal? The same engine runs from the command line:
 .venv\Scripts\python.exe run_task.py "Open Notepad and type hello"
 ```
 
-Settings live in `config.json`: chat model (`qwen2.5:3b`), vision
-model (`qwen2.5vl:3b`), vision off by default, fast path on, flash
-mode, max 25 steps, telemetry off. Edit it and restart — no code
-changes needed. The chat model is qwen2.5 3B on purpose: at about
-2 GB it fits fully on a 4 GB graphics card, so it answers fast, and
-it handles the agent's tool calls well. Mistral is one edit away in
-`config.json` if you prefer it.
+Settings live in `config.json`: provider (`auto` — cloud when an
+`api_key.txt` is present, else local), cloud model
+(`llama-3.3-70b-versatile` on Groq), local chat model (`qwen2.5:3b`),
+vision model (`qwen2.5vl:3b`), vision off by default, fast path on,
+flash mode, max 25 steps, telemetry off. Edit it and restart — no
+code changes needed. The local chat model is qwen2.5 3B on purpose:
+at about 2 GB it fits fully on a 4 GB graphics card, so it answers
+fast for its size, and it handles the agent's tool calls well. A
+cloud model is still much smarter and faster — see above.
 
 ## How it reads the screen
 
@@ -96,6 +98,30 @@ that it just works. Vision is slower than text mode, so use it only
 when the text list can't see the app. Set `"use_annotation": true` in
 `config.json` if you want the buttons labelled on the screenshots —
 it can help accuracy on cluttered screens.
+
+## Better, faster model (cloud)
+
+The local model (qwen2.5 3B) is small, so it is limited and slow on a
+laptop graphics card. A cloud model is much bigger and faster:
+**Groq's Llama 3.3 70B** by default, or Google Gemini if you prefer.
+The free tiers are generous, but not unlimited — they have rate
+limits, and they need internet. Screen contents go to the cloud
+provider while a task runs.
+
+To turn it on, one step:
+
+1. Get a free API key — Groq at console.groq.com, or Google Gemini
+   at aistudio.google.com.
+2. Create a file called `api_key.txt` in the DeskPilot folder and
+   paste the key into it. That is all: DeskPilot picks the cloud
+   model automatically when the key file is there, and falls back to
+   the local model when it is not.
+
+**Never put the key in `config.json`** — that file is public on
+GitHub. `api_key.txt` stays on your laptop only; never share it or
+commit it. To use Gemini instead of Groq, set `"cloud_provider":
+"google"` and `"cloud_model": "gemini-2.5-flash"` in `config.json`.
+Vision mode still uses the local vision model either way.
 
 ## What it can do
 
