@@ -11,7 +11,6 @@ has no stop button of its own - this window is what provides one.
 Runs on Windows only (Windows-Use needs Windows UI Automation).
 Standard library only: tkinter + subprocess.
 """
-import json
 import os
 import queue
 import subprocess
@@ -241,29 +240,29 @@ class DeskPilotApp:
 
     def _footer_text(self):
         if self._has_key():
-            model = "openai/gpt-oss-120b"
-            provider = "groq"
+            # The key prefix says which cloud it belongs to: Groq
+            # keys start with gsk_, Google keys with AIza.
+            provider, model = "google", "gemini-2.5-flash"
             try:
-                with open(os.path.join(HERE, "config.json"),
+                with open(os.path.join(HERE, "api_key.txt"),
                           encoding="utf-8") as f:
-                    cfg = json.load(f)
-                model = cfg.get("cloud_model", model)
-                provider = cfg.get("cloud_provider", provider)
+                    key = f.read().strip()
+                if key.startswith("gsk_"):
+                    provider, model = "groq", "openai/gpt-oss-120b"
             except Exception:
                 pass
             return (f"Cloud mode: {provider} {model} - big model, fast. "
                     "Needs internet; screen contents go to the cloud "
                     "while a task runs. Start with a harmless task, "
                     "like opening Notepad. Tick Vision for apps the "
-                    "text list cannot see - it uses the local vision "
-                    "model and is slower.")
+                    "text list cannot see - with a Google key the "
+                    "cloud model sees screenshots too.")
         return ("Local mode: Ollama qwen2.5, fully on this laptop. "
-                "For a much smarter, faster brain, paste a free Groq "
-                "key (console.groq.com) in the Cloud key box above "
-                "and press Save key. Start with a harmless task, "
-                "like opening Notepad. Tick Vision for apps the text "
-                "list cannot see - it is slower and downloads the "
-                "vision model once.")
+                "For a much smarter, faster brain, paste a free Google "
+                "Gemini key (aistudio.google.com) in the Cloud key box "
+                "above and press Save key. Start with a harmless task, "
+                "like opening Notepad. Tick Vision only with a Google "
+                "key - the local vision model cannot click or type.")
 
     def _save_key(self):
         key = self.key_entry.get().strip()
