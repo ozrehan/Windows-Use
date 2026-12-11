@@ -727,33 +727,42 @@ class DeskPilotApp:
     def _set_status(self, text, color):
         self.status.configure(text=text, fg=color)
 
-    def _has_key(self):
+    def _saved_keys(self):
+        """Saved cloud keys by provider, from api_key.txt lines."""
+        keys = {}
         try:
             with open(os.path.join(HERE, "api_key.txt"),
                       encoding="utf-8") as f:
-                return bool(f.read().strip())
+                for line in f:
+                    key = line.strip()
+                    if key.startswith("gsk_"):
+                        keys.setdefault("groq", key)
+                    elif key.startswith("AIza"):
+                        keys.setdefault("google", key)
+                    elif key:
+                        keys.setdefault("google", key)
         except Exception:
-            return False
+            pass
+        return keys
 
     def _footer_text(self):
-        if self._has_key():
-            # The key prefix says which cloud it belongs to: Groq
-            # keys start with gsk_, Google keys with AIza.
-            provider, model = "google", "gemini-2.5-flash"
-            try:
-                with open(os.path.join(HERE, "api_key.txt"),
-                          encoding="utf-8") as f:
-                    key = f.read().strip()
-                if key.startswith("gsk_"):
-                    provider, model = "groq", "openai/gpt-oss-120b"
-            except Exception:
-                pass
-            return (f"Cloud mode: {provider} {model} - big model, fast. "
-                    "Needs internet; screen contents go to the cloud "
-                    "while a task runs. Start with a harmless task, "
-                    "like opening Notepad. Tick Vision for apps the "
-                    "text list cannot see - with a Google key the "
-                    "cloud model sees screenshots too.")
+        keys = self._saved_keys()
+        if keys:
+            # Best brain first; the runner falls back automatically
+            # when a free limit is hit, so keys are pasted once only.
+            if "google" in keys:
+                main = "google gemini-2.5-flash"
+                backup = " + groq backup" if "groq" in keys else ""
+            else:
+                main = "groq openai/gpt-oss-120b"
+                backup = ""
+            return (f"Cloud mode: {main}{backup} - big model, fast. "
+                    "If a free limit is hit, DeskPilot switches brain "
+                    "by itself; you never change keys. Needs internet; "
+                    "screen contents go to the cloud while a task "
+                    "runs. Tick Vision for apps the text list cannot "
+                    "see - with a Google key the cloud model sees "
+                    "screenshots too.")
         return ("Local mode: Ollama qwen2.5, fully on this laptop. "
                 "For a much smarter, faster brain, paste a free Google "
                 "Gemini key (aistudio.google.com) in the Cloud key box "
@@ -767,10 +776,19 @@ class DeskPilotApp:
             self.key_status.configure(text="Paste the key first.",
                                       fg=RED)
             return
+        # Keep every provider's key: saving a Google key does not
+        # erase the Groq backup, and the other way round.
+        keys = self._saved_keys()
+        if key.startswith("gsk_"):
+            keys["groq"] = key
+        else:
+            keys["google"] = key
         try:
             with open(os.path.join(HERE, "api_key.txt"), "w",
                       encoding="utf-8") as f:
-                f.write(key + "\n")
+                for provider in ("google", "groq"):
+                    if provider in keys:
+                        f.write(keys[provider] + "\n")
         except Exception as exc:  # noqa: BLE001 - show it, don't crash
             self.key_status.configure(text=f"Could not save: {exc}",
                                       fg=RED)
