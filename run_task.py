@@ -58,6 +58,15 @@ except (TypeError, ValueError):
 if CFG.get("telemetry", True) is False:
     os.environ.setdefault("ANONYMIZED_TELEMETRY", "false")
 
+# Which brain the agent uses. "auto" means: cloud model if an API key
+# is present (api_key.txt or DESKPILOT_API_KEY), else local Ollama.
+# Cloud is much smarter and faster than the small local model, but it
+# needs internet and a free API key. The key never goes in config.json
+# (that file is public on GitHub) - only in api_key.txt on this laptop.
+PROVIDER = str(CFG.get("provider", "auto")).lower()
+CLOUD_PROVIDER = str(CFG.get("cloud_provider", "groq")).lower()
+CLOUD_MODEL = CFG.get("cloud_model", "llama-3.3-70b-versatile")
+
 ARGS = sys.argv[1:]
 if ARGS and ARGS[0] == "--vision":
     USE_VISION = True
@@ -89,40 +98,24 @@ if CFG.get("quick_actions", True):
         print(f"Done in {time.time() - _started:.1f} seconds.")
         raise SystemExit(0)
 
-# Ollama must be answering before the agent starts, or every step fails.
-# If it is down, try to start it ourselves before giving up, so this
-# error mostly never reaches the user.
+def _load_api_key():
+    """The cloud API key: env var first, then api_key.txt next to this file."""
+    key = os.environ.get("DESKPILOT_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        with open(os.path.join(HERE, "api_key.txt"), encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
 def _ollama_up():
     try:
         urllib.request.urlopen(OLLAMA_URL.rstrip("/") + "/api/tags", timeout=5)
         return True
     except Exception:
         return False
-
-
-if not _ollama_up():
-    print("Ollama is not running. Starting it now...")
-    _spawned = False
-    try:
-        subprocess.Popen(
-            ["ollama", "serve"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        _spawned = True
-    except FileNotFoundError:
-        pass  # not installed; the clear error below covers it
-    if _spawned:
-        for _ in range(15):
-            if _ollama_up():
-                break
-            time.sleep(1)
-if not _ollama_up():
-    print("Ollama is not running. Double-click start-deskpilot.bat")
-    print("again - it starts Ollama and checks the model for you.")
-    raise SystemExit(1)
-
-ACTIVE_MODEL = VISION_MODEL if USE_VISION else MODEL
 
 
 def _model_present(wanted):
@@ -166,26 +159,81 @@ def _ensure_model(wanted):
     return False
 
 
-if not _ensure_model(ACTIVE_MODEL):
-    raise SystemExit(1)
+API_KEY = _load_api_key()
+# Cloud applies to text mode. Vision mode stays on the local vision
+# model, which needs Ollama either way.
+USE_CLOUD = (not USE_VISION) and (
+    PROVIDER in ("groq", "google") or (PROVIDER == "auto" and bool(API_KEY))
+)
+ACTIVE_CLOUD = PROVIDER if PROVIDER in ("groq", "google") else CLOUD_PROVIDER
+
+if USE_CLOUD:
+    if not API_KEY:
+        print(f"Cloud mode needs a free API key for {ACTIVE_CLOUD}.")
+        print("Get one, then paste it into a file called api_key.txt")
+        print("in this folder. Never put the key in config.json -")
+        print("that file is public on GitHub.")
+        raise SystemExit(1)
+    ACTIVE_MODEL = CLOUD_MODEL
+else:
+    # Ollama must be answering before the agent starts, or every step
+    # fails. If it is down, try to start it ourselves before giving up,
+    # so this error mostly never reaches the user.
+    if not _ollama_up():
+        print("Ollama is not running. Starting it now...")
+        _spawned = False
+        try:
+            subprocess.Popen(
+                ["ollama", "serve"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            _spawned = True
+        except FileNotFoundError:
+            pass  # not installed; the clear error below covers it
+        if _spawned:
+            for _ in range(15):
+                if _ollama_up():
+                    break
+                time.sleep(1)
+    if not _ollama_up():
+        print("Ollama is not running. Double-click start-deskpilot.bat")
+        print("again - it starts Ollama and checks the model for you.")
+        raise SystemExit(1)
+    ACTIVE_MODEL = VISION_MODEL if USE_VISION else MODEL
+    if not _ensure_model(ACTIVE_MODEL):
+        raise SystemExit(1)
 
 print(f"Task: {TASK}")
 if USE_VISION:
     print(f"Vision mode: seeing screenshots with {ACTIVE_MODEL}. Slower,")
     print("but it can see apps the text list cannot.")
+elif USE_CLOUD:
+    print(f"Cloud mode: {ACTIVE_CLOUD} {ACTIVE_MODEL}. Big model, fast.")
+    print("Reading the screen as text; the thinking happens in the cloud.")
 else:
     print("Text mode: reading the screen as text. Fast.")
 print("DeskPilot will now click and type on your screen. Watch it work.")
 print("Press Ctrl+C in this window to stop it at any time.")
 print()
-print("Starting the agent. The first step is the slowest - the model")
-print("is loading and thinking. Each step will appear below as it")
-print("happens: what the agent is thinking, and every click or keypress.")
+if USE_CLOUD:
+    print("Starting the agent. Each step will appear below as it")
+    print("happens: what the agent is thinking, and every click or keypress.")
+else:
+    print("Starting the agent. The first step is the slowest - the model")
+    print("is loading and thinking. Each step will appear below as it")
+    print("happens: what the agent is thinking, and every click or keypress.")
 print()
 
 try:
     from windows_use import Agent
-    from windows_use.providers.ollama import ChatOllama
+
+    if USE_CLOUD and ACTIVE_CLOUD == "google":
+        from windows_use.providers.google import ChatGoogle as _ChatCloud
+    elif USE_CLOUD:
+        from windows_use.providers.groq import ChatGroq as _ChatCloud
+    else:
+        from windows_use.providers.ollama import ChatOllama
 except Exception as exc:  # noqa: BLE001 - plain message, not a traceback
     print("The agent package could not load, so the task cannot run.")
     print(f"Detail: {exc}")
@@ -202,7 +250,10 @@ try:
 except Exception:
     pass
 
-llm = ChatOllama(model=ACTIVE_MODEL, host=OLLAMA_URL)
+if USE_CLOUD:
+    llm = _ChatCloud(model=ACTIVE_MODEL, api_key=API_KEY)
+else:
+    llm = ChatOllama(model=ACTIVE_MODEL, host=OLLAMA_URL)
 agent = Agent(
     llm=llm,
     mode=MODE,  # flash: lightweight prompts, faster steps
