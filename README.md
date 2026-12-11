@@ -112,10 +112,11 @@ To turn it on, one step:
 
 1. Get a free API key — Groq at console.groq.com, or Google Gemini
    at aistudio.google.com.
-2. Create a file called `api_key.txt` in the DeskPilot folder and
-   paste the key into it. That is all: DeskPilot picks the cloud
-   model automatically when the key file is there, and falls back to
-   the local model when it is not.
+2. Paste the key into the **Cloud key** box in the DeskPilot window
+   and press **Save key**. DeskPilot saves it to `api_key.txt`
+   itself. That is all: DeskPilot picks the cloud model
+   automatically when the key is saved, and falls back to the local
+   model when there is no key.
 
 **Never put the key in `config.json`** — that file is public on
 GitHub. `api_key.txt` stays on your laptop only; never share it or
