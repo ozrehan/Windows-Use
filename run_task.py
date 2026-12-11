@@ -66,6 +66,7 @@ if CFG.get("telemetry", True) is False:
 PROVIDER = str(CFG.get("provider", "auto")).lower()
 CLOUD_PROVIDER = str(CFG.get("cloud_provider", "groq")).lower()
 CLOUD_MODEL = CFG.get("cloud_model", "openai/gpt-oss-120b")
+SMOOTH_CURSOR = CFG.get("smooth_cursor", True)
 
 ARGS = sys.argv[1:]
 if ARGS and ARGS[0] == "--vision":
@@ -240,6 +241,56 @@ except Exception as exc:  # noqa: BLE001 - plain message, not a traceback
     print("Run start-deskpilot.bat once so everything is installed,")
     print("then try the task again.")
     raise SystemExit(1)
+
+
+def _install_smooth_cursor():
+    """Make the cursor glide to each click like a human hand.
+
+    The agent normally teleports the cursor with SetCursorPos. Wrap
+    it so the cursor travels in small eased steps and lands exactly
+    on target - you see it move, open, click and type like a person.
+    Guarded so it can never break a run.
+    """
+    if sys.platform != "win32" or not SMOOTH_CURSOR:
+        return
+    try:
+        import ctypes
+
+        import windows_use.uia as uia_pkg
+        import windows_use.uia.controls as controls
+        import windows_use.uia.core as core
+    except Exception:
+        return
+    original = core.SetCursorPos
+    user32 = ctypes.windll.user32
+
+    class _Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    def smooth(x, y):
+        try:
+            pt = _Point()
+            user32.GetCursorPos(ctypes.byref(pt))
+            x0, y0 = pt.x, pt.y
+            dist = ((x - x0) ** 2 + (y - y0) ** 2) ** 0.5
+            if dist >= 8:
+                steps = max(8, min(30, int(dist / 40)))
+                for i in range(1, steps + 1):
+                    t = i / steps
+                    ease = t * t * (3 - 2 * t)  # smoothstep
+                    original(int(x0 + (x - x0) * ease),
+                             int(y0 + (y - y0) * ease))
+                    time.sleep(0.012)
+        except Exception:
+            pass
+        return original(x, y)
+
+    core.SetCursorPos = smooth
+    controls.SetCursorPos = smooth
+    uia_pkg.SetCursorPos = smooth
+
+
+_install_smooth_cursor()
 
 # Make sure the agent's step-by-step log is actually shown (INFO level).
 # Without this, a changed log setting could leave the log silent.
