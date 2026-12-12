@@ -44,9 +44,9 @@ class GlowOverlay:
     """
 
     # Outer to inner: deep blue fading up to bright cyan.
-    SHADES = ("#001a4d", "#0033aa", "#0066ff", "#0099ff",
-              "#00bbff", "#00d4ff")
-    THICK = 18
+    SHADES = ("#0033aa", "#0055ff", "#0088ff", "#00aaff",
+              "#00ccff", "#66eaff")
+    THICK = 24
 
     def __init__(self, root):
         self.root = root
@@ -61,13 +61,14 @@ class GlowOverlay:
 
     def show(self):
         if self.wins:
-            return
+            return True
         try:
             self._build()
         except Exception:
             self.hide()  # the glow must never break a task
-            return
+            return False
         self._pulse()
+        return True
 
     def hide(self):
         if self._pulse_job is not None:
@@ -93,11 +94,11 @@ class GlowOverlay:
         canvas = tk.Canvas(win, bg=self.SHADES[0], highlightthickness=0)
         canvas.pack(fill="both", expand=True)
         for i, shade in enumerate(self.SHADES):
-            off = i * 3 + 1
+            off = i * 4 + 2
             if horizontal:
-                item = canvas.create_line(0, off, w, off, fill=shade, width=3)
+                item = canvas.create_line(0, off, w, off, fill=shade, width=4)
             else:
-                item = canvas.create_line(off, 0, off, h, fill=shade, width=3)
+                item = canvas.create_line(off, 0, off, h, fill=shade, width=4)
             self._lines.append((canvas, item, i))
         if sys.platform == "win32":
             self._click_through(win)
@@ -153,6 +154,11 @@ class GlowOverlay:
             for canvas, item, i in self._lines:
                 shade = self.SHADES[(i + self._phase) % len(self.SHADES)]
                 canvas.itemconfigure(item, fill=shade)
+            # Stay above maximized apps: re-raise about once a second.
+            if self._phase == 0:
+                for win in self.wins:
+                    win.attributes("-topmost", True)
+                    win.lift()
         except Exception:
             pass
         self._pulse_job = self.root.after(90, self._pulse)
@@ -219,6 +225,9 @@ def bubble_text_for_line(line):
         call = text.split("Tool Call:", 1)[1].strip()
         if call.startswith("App(") and "name=" in call:
             name = call.split("name=", 1)[1].split(")")[0].strip()
+            name = name.split(",")[0].strip()
+            if "switch" in call:
+                return f"Switching to {name}..."
             return f"Opening {name} for you..."
         if call.startswith("Click"):
             return "Clicking for you..."
@@ -529,7 +538,9 @@ def click_coords_for_line(line):
     call = line.split("Tool Call:", 1)[1].strip()
     if not call.startswith(("Click", "Move", "Drag")):
         return None
-    m = re.search(r"x=(\d+),\s*y=(\d+)", call)
+    m = re.search(r"loc=\[(\d+),\s*(\d+)\]", call)
+    if not m:
+        m = re.search(r"x=(\d+),\s*y=(\d+)", call)
     if not m:
         m = re.search(r"\((\d+),\s*(\d+)\)", call)
     if not m:
@@ -829,7 +840,9 @@ class DeskPilotApp:
             return
         self._running = True
         self._stopping = False
-        self.glow.show()
+        if not self.glow.show():
+            self._write("Blue frame could not start on this screen; "
+                        "the task still runs. Press Esc to stop.\n")
         self.bubble.show("On it...")
         self.emergency.start()
         self.run_btn.configure(state="disabled")
