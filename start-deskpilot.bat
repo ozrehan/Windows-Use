@@ -31,7 +31,12 @@ echo ===== Setup complete. Opening DeskPilot... =====
 echo Type a task in the window and press Run. The agent clicks and types on your screen.
 echo The Stop button stops it at any time.
 echo Tick Vision in the window for apps the text list cannot see. It is slower and downloads the vision model once.
-.venv\Scripts\python.exe -u app.py
+.venv\Scripts\python.exe -c "import PySide6" >nul 2>&1
+if errorlevel 1 (
+  .venv\Scripts\python.exe -u app.py
+) else (
+  .venv\Scripts\python.exe -u app_qt.py
+)
 if errorlevel 1 (
   echo DeskPilot stopped with an error. See the lines above for the details.
   pause
@@ -149,6 +154,16 @@ if not exist .installed-ui (
   )
   .venv\Scripts\python.exe -c "import customtkinter, PIL" >nul 2>&1
   if not errorlevel 1 echo ok > .installed-ui
+)
+if not exist .installed-qt (
+  .venv\Scripts\python.exe -c "import PySide6" >nul 2>&1
+  if errorlevel 1 (
+    echo Installing the premium animated interface. One time, big download...
+    call :ensure_pip
+    !PIPCMD! PySide6-Essentials
+  )
+  .venv\Scripts\python.exe -c "import PySide6" >nul 2>&1
+  if not errorlevel 1 echo ok > .installed-qt
 )
 exit /b 0
 
