@@ -140,6 +140,16 @@ if not exist .installed-voice (
   .venv\Scripts\python.exe -c "import faster_whisper" >nul 2>&1
   if not errorlevel 1 echo ok > .installed-voice
 )
+if not exist .installed-ui (
+  .venv\Scripts\python.exe -c "import customtkinter" >nul 2>&1
+  if errorlevel 1 (
+    echo Installing the modern interface package...
+    call :ensure_pip
+    !PIPCMD! customtkinter
+  )
+  .venv\Scripts\python.exe -c "import customtkinter" >nul 2>&1
+  if not errorlevel 1 echo ok > .installed-ui
+)
 exit /b 0
 
 REM ---------- pip inside the app environment ----------
