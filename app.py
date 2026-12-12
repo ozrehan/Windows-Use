@@ -48,6 +48,165 @@ except Exception:
     ctk = None
     HAS_CTK = False
 
+# Real rendered graphics (gradients, glow, blur) via Pillow.
+try:
+    from PIL import Image, ImageDraw, ImageFilter, ImageTk
+
+    HAS_PIL = True
+except Exception:
+    HAS_PIL = False
+
+
+def _lerp_color(c1, c2, t):
+    return tuple(int(a + (b - a) * t) for a, b in zip(c1, c2))
+
+
+ORB_PALETTES = {
+    "idle": ((0, 40, 140), (0, 130, 255), (110, 230, 255), (120, 60, 255)),
+    "listening": ((0, 90, 60), (0, 200, 130), (150, 255, 210), (0, 160, 255)),
+    "working": ((0, 30, 160), (0, 100, 255), (90, 200, 255), (90, 40, 220)),
+    "speaking": ((0, 70, 160), (0, 180, 255), (190, 250, 255), (140, 80, 255)),
+}
+
+
+def render_orb(size, state="idle", phase=0.0, bg=None):
+    """A glossy gradient orb with glow and a wave, as a PIL image."""
+    import math
+
+    ss = 3
+    s = size * ss
+    edge, mid, core, tint = ORB_PALETTES.get(state, ORB_PALETTES["idle"])
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    cx = cy = s // 2
+    r = int(s * 0.34)
+
+    # Outer glow.
+    glow = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(glow)
+    gr = int(r * (1.38 + 0.05 * math.sin(phase)))
+    gd.ellipse([cx - gr, cy - gr, cx + gr, cy + gr],
+               fill=mid + (70,))
+    img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(s // 14)))
+
+    # Faint orbit rings.
+    rings = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(rings)
+    for k, alpha in ((1.28, 70), (1.45, 40)):
+        rr = int(r * k + 4 * ss * math.sin(phase + k * 3))
+        rd.ellipse([cx - rr, cy - rr, cx + rr, cy + rr],
+                   outline=mid + (alpha,), width=2 * ss)
+    img.alpha_composite(rings)
+
+    # Sphere: radial gradient, highlight toward top-left.
+    sphere = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sphere)
+    steps = 90
+    for i in range(steps, 0, -1):
+        t = i / steps
+        rr = int(r * t)
+        ox = int(-r * 0.28 * (1 - t))
+        oy = int(-r * 0.34 * (1 - t))
+        if t > 0.55:
+            col = _lerp_color(mid, edge, (t - 0.55) / 0.45)
+        else:
+            col = _lerp_color(core, mid, t / 0.55)
+        sd.ellipse([cx + ox - rr, cy + oy - rr,
+                    cx + ox + rr, cy + oy + rr], fill=col + (255,))
+    # Purple tint pooling at bottom-left.
+    tint_img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tint_img)
+    td.ellipse([cx - r, cy - int(r * 0.1), cx + int(r * 0.5),
+                cy + r], fill=tint + (110,))
+    sphere.alpha_composite(tint_img.filter(
+        ImageFilter.GaussianBlur(s // 16)))
+
+    # Wave band across the middle.
+    wave = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    wd = ImageDraw.Draw(wave)
+    pts_top, pts_bot = [], []
+    for x in range(cx - r, cx + r + 1, 4 * ss):
+        y = cy + int(r * 0.22 * math.sin((x - cx) / (r * 0.62) + phase))
+        thick = int(r * 0.13 * (1 - ((x - cx) / r) ** 2) ** 0.5) \
+            if abs(x - cx) < r else 0
+        pts_top.append((x, y - thick))
+        pts_bot.append((x, y + thick))
+    wd.polygon(pts_top + pts_bot[::-1], fill=(170, 240, 255, 120))
+    sphere.alpha_composite(wave.filter(ImageFilter.GaussianBlur(3 * ss)))
+
+    # Clip everything to the sphere, add rim light + specular dot.
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).ellipse([cx - r, cy - r, cx + r, cy + r],
+                                 fill=255)
+    sphere.putalpha(mask)
+    img.alpha_composite(sphere)
+    rim = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    rd2 = ImageDraw.Draw(rim)
+    rd2.arc([cx - r, cy - r, cx + r, cy + r], start=200, end=340,
+            fill=(220, 250, 255, 200), width=3 * ss)
+    rd2.ellipse([cx - int(r * 0.55), cy - int(r * 0.72),
+                 cx - int(r * 0.18), cy - int(r * 0.42)],
+                fill=(255, 255, 255, 45))
+    img.alpha_composite(rim.filter(ImageFilter.GaussianBlur(2 * ss)))
+    img = img.resize((size, size), Image.LANCZOS)
+    if bg is not None:
+        base = Image.new("RGBA", (size, size), bg + (255,))
+        base.alpha_composite(img)
+        return base
+    return img
+
+
+def render_icon(name, size=22, color=(200, 220, 245)):
+    """Clean line icons drawn at 4x and downscaled."""
+    ss = 4
+    s = size * ss
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    w = 2 * ss
+    c = s // 2
+    if name == "home":
+        d.line([(c - 8 * ss, c), (c, c - 9 * ss), (c + 8 * ss, c)],
+               fill=color + (255,), width=w, joint="curve")
+        d.line([(c - 6 * ss, c - 2 * ss), (c - 6 * ss, c + 8 * ss),
+                (c + 6 * ss, c + 8 * ss), (c + 6 * ss, c - 2 * ss)],
+               fill=color + (255,), width=w, joint="curve")
+    elif name == "settings":
+        import math
+
+        for k in range(8):
+            a = k * math.pi / 4
+            x1, y1 = c + 6 * ss * math.cos(a), c + 6 * ss * math.sin(a)
+            x2, y2 = c + 9 * ss * math.cos(a), c + 9 * ss * math.sin(a)
+            d.line([(x1, y1), (x2, y2)], fill=color + (255,), width=w)
+        d.ellipse([c - 6 * ss, c - 6 * ss, c + 6 * ss, c + 6 * ss],
+                  outline=color + (255,), width=w)
+        d.ellipse([c - 2 * ss, c - 2 * ss, c + 2 * ss, c + 2 * ss],
+                  fill=color + (255,))
+    elif name == "bolt":
+        d.polygon([(c + 2 * ss, c - 10 * ss), (c - 6 * ss, c + 2 * ss),
+                   (c - 1 * ss, c + 2 * ss), (c - 2 * ss, c + 10 * ss),
+                   (c + 6 * ss, c - 2 * ss), (c + 1 * ss, c - 2 * ss)],
+                  fill=color + (255,))
+    elif name == "info":
+        d.ellipse([c - 9 * ss, c - 9 * ss, c + 9 * ss, c + 9 * ss],
+                  outline=color + (255,), width=w)
+        d.ellipse([c - ss, c - 6 * ss, c + ss, c - 4 * ss],
+                  fill=color + (255,))
+        d.line([(c, c - 1 * ss), (c, c + 6 * ss)],
+               fill=color + (255,), width=w)
+    elif name == "mic":
+        d.rounded_rectangle([c - 3 * ss, c - 9 * ss, c + 3 * ss,
+                             c + 2 * ss], radius=3 * ss,
+                            fill=color + (255,))
+        d.arc([c - 7 * ss, c - 6 * ss, c + 7 * ss, c + 6 * ss],
+              start=0, end=180, fill=color + (255,), width=w)
+        d.line([(c, c + 6 * ss), (c, c + 9 * ss)],
+               fill=color + (255,), width=w)
+    elif name == "send":
+        d.polygon([(c - 9 * ss, c), (c + 9 * ss, c - 8 * ss),
+                   (c + 3 * ss, c + 9 * ss), (c, c + 3 * ss)],
+                  fill=color + (255,))
+    return img.resize((size, size), Image.LANCZOS)
+
 
 class GlowOverlay:
     """Blue glow border around the screen while DeskPilot is in control.
@@ -828,27 +987,28 @@ class FloatingBall:
                 win.attributes("-transparentcolor", key)
             except Exception:
                 pass
-        canvas = tk.Canvas(win, width=self.SIZE, height=self.SIZE,
-                           bg=key, highlightthickness=0, cursor="hand2")
-        canvas.pack()
-        self._canvas = canvas
-        c = self.SIZE // 2
-        self._rings = []
-        for r in (44, 36, 28):
-            ring = canvas.create_oval(c - r, c - r, c + r, c + r,
-                                      outline=self.COLORS["idle"], width=2)
-            self._rings.append(ring)
-        canvas.create_oval(c - 24, c - 24, c + 24, c + 24,
-                           fill="#0a1626", outline="")
-        star = []
-        for dx, dy in ((0, -17), (4, -4), (17, 0), (4, 4),
-                       (0, 17), (-4, 4), (-17, 0), (-4, -4)):
-            star += [c + dx, c + dy]
-        self._star = canvas.create_polygon(star, fill="#4dd8ff",
-                                           outline="#bdf3ff")
-        canvas.bind("<ButtonPress-1>", self._press)
-        canvas.bind("<B1-Motion>", self._motion)
-        canvas.bind("<ButtonRelease-1>", self._release)
+        self._frames = {}
+        self._label = tk.Label(win, bg=key, borderwidth=0,
+                               cursor="hand2")
+        self._label.pack()
+        self._show_frame()
+        self._label.bind("<ButtonPress-1>", self._press)
+        self._label.bind("<B1-Motion>", self._motion)
+        self._label.bind("<ButtonRelease-1>", self._release)
+
+    def _show_frame(self):
+        if not HAS_PIL:
+            return
+        import math
+
+        if self.state not in self._frames:
+            self._frames[self.state] = [
+                ImageTk.PhotoImage(render_orb(self.SIZE, self.state,
+                                              phase=k * math.pi / 6))
+                for k in range(12)]
+        frame = self._frames[self.state][self._tick % 12]
+        self._label.configure(image=frame)
+        self._label.image = frame
 
     def _press(self, event):
         self._drag = (event.x_root, event.y_root,
@@ -871,35 +1031,24 @@ class FloatingBall:
 
     def set_state(self, state):
         self.state = state
-        if self.win is None:
-            return
-        try:
-            color = self.COLORS.get(state, self.COLORS["idle"])
-            for ring in self._rings:
-                self._canvas.itemconfigure(ring, outline=color)
-            self._canvas.itemconfigure(self._star, fill=color)
-        except Exception:
-            pass
+        if self.win is not None:
+            try:
+                self._show_frame()
+            except Exception:
+                pass
 
     def _animate(self):
         if self.win is None:
             return
         self._tick += 1
         try:
-            import math
-
-            c = self.SIZE // 2
-            base = (44, 36, 28)
-            amp = 3 if self.state in ("listening", "speaking") else 1
-            for ring, r0 in zip(self._rings, base):
-                r = r0 + amp * math.sin(self._tick / 4 + r0)
-                self._canvas.coords(ring, c - r, c - r, c + r, c + r)
+            self._show_frame()
             if self._tick % 12 == 0:
                 self.win.attributes("-topmost", True)
                 self.win.lift()
         except Exception:
             pass
-        self._anim_job = self.root.after(90, self._animate)
+        self._anim_job = self.root.after(110, self._animate)
 
 
 class DeskPilotApp:
@@ -934,22 +1083,32 @@ class DeskPilotApp:
 
         logo_row = self._frame(sidebar, SIDEBAR, radius=0)
         logo_row.pack(fill="x", padx=16, pady=(18, 22))
-        logo = tk.Canvas(logo_row, width=34, height=34, bg=SIDEBAR,
-                         highlightthickness=0)
-        logo.pack(side="left")
-        logo.create_oval(3, 3, 31, 31, outline=ACCENT, width=2)
-        logo.create_oval(9, 9, 25, 25, outline=CYAN, width=2)
-        logo.create_text(17, 17, text="D", fill=CYAN,
-                         font=("Segoe UI", 13, "bold"))
+        if HAS_PIL:
+            self._logo_img = ImageTk.PhotoImage(
+                render_orb(40, "idle", bg=(7, 13, 31)))
+            tk.Label(logo_row, image=self._logo_img, bg=SIDEBAR,
+                     borderwidth=0).pack(side="left")
+        else:
+            logo = tk.Canvas(logo_row, width=34, height=34, bg=SIDEBAR,
+                             highlightthickness=0)
+            logo.pack(side="left")
+            logo.create_oval(3, 3, 31, 31, outline=ACCENT, width=2)
+            logo.create_text(17, 17, text="D", fill=CYAN,
+                             font=("Segoe UI", 13, "bold"))
         tk.Label(logo_row, text="DeskPilot", font=("Segoe UI", 15, "bold"),
                  fg=TEXT, bg=SIDEBAR).pack(side="left", padx=(8, 0))
 
         self._nav = {}
-        for name, glyph in (("Home", "\u2302"), ("Settings", "\u2699"),
-                            ("Shortcuts", "\u26a1"), ("About", "\u24d8")):
-            btn = self._button(sidebar, f"{glyph}  {name}", SIDEBAR, TEXT,
+        self._nav_icons = {}
+        for name, icon in (("Home", "home"), ("Settings", "settings"),
+                           ("Shortcuts", "bolt"), ("About", "info")):
+            btn = self._button(sidebar, name, SIDEBAR, TEXT,
                                command=lambda n=name: self._show_page(n),
                                anchor="w")
+            if HAS_PIL and HAS_CTK:
+                img = ctk.CTkImage(render_icon(icon, 44), size=(22, 22))
+                self._nav_icons[name] = img
+                btn.configure(image=img, compound="left")
             btn.pack(fill="x", padx=12, pady=3, ipady=4)
             self._nav[name] = btn
 
@@ -979,18 +1138,23 @@ class DeskPilotApp:
 
         # ----- Home: orb, command bar, activity -----
         home = self._pages["Home"]
-        self.orb = tk.Canvas(home, width=280, height=240, bg=BG,
-                             highlightthickness=0)
-        self.orb.pack(pady=(18, 0))
+        self._orb_frames = {}
+        self.orb = tk.Label(home, bg=BG, borderwidth=0)
+        self.orb.pack(pady=(10, 0))
         self._draw_orb()
         tk.Label(home, text="How can I help you today?",
                  font=("Segoe UI", 20), fg=TEXT, bg=BG).pack(pady=(4, 16))
 
-        bar = tk.Canvas(home, height=64, bg=BG, highlightthickness=0)
+        bar = self._frame(home, PANEL, radius=32)
         bar.pack(fill="x", padx=36)
+        if HAS_CTK:
+            bar.configure(border_width=2, border_color=ACCENT)
         self._bar = bar
-        bar.bind("<Configure>", self._draw_bar)
+        self.mic_btn = self._icon_button(bar, "mic", PANEL2,
+                                         self._toggle_talk)
+        self.mic_btn.pack(side="left", padx=(10, 4), pady=10)
         self.task = self._entry(bar)
+        self.task.pack(side="left", fill="x", expand=True, ipady=10)
         self.task.bind("<Return>", lambda e: self.run_task())
         self._placeholder = "Type a command or speak..."
         if not HAS_CTK:
@@ -998,6 +1162,9 @@ class DeskPilotApp:
             self.task.configure(fg=MUTED)
             self.task.bind("<FocusIn>", self._placeholder_in)
             self.task.bind("<FocusOut>", self._placeholder_out)
+        self.send_btn = self._icon_button(bar, "send", PANEL2,
+                                          self.run_task)
+        self.send_btn.pack(side="right", padx=(4, 10), pady=10)
 
         pills = self._frame(home, BG, radius=0)
         pills.pack(pady=(12, 4))
@@ -1120,9 +1287,27 @@ class DeskPilotApp:
     # ----- widget factories (customtkinter when available) -----
     def _frame(self, parent, color, radius=12):
         if HAS_CTK:
-            return ctk.CTkFrame(parent, fg_color=color,
-                                corner_radius=radius)
+            frame = ctk.CTkFrame(parent, fg_color=color,
+                                 corner_radius=radius)
+            if radius and color == PANEL:
+                frame.configure(border_width=1, border_color="#16305c")
+            return frame
         return tk.Frame(parent, bg=color)
+
+    def _icon_button(self, parent, icon, bg, command):
+        if HAS_CTK:
+            btn = ctk.CTkButton(parent, text="", width=46, height=46,
+                                corner_radius=23, fg_color=bg,
+                                hover_color="#16305c", command=command)
+            if HAS_PIL:
+                img = ctk.CTkImage(render_icon(icon, 48), size=(24, 24))
+                btn.configure(image=img)
+                btn._icon_img = img
+            else:
+                btn.configure(text=icon)
+            return btn
+        return tk.Button(parent, text=icon, font=FONT, bg=bg, fg=TEXT,
+                         relief="flat", command=command)
 
     def _button(self, parent, text, bg, fg, command=None, anchor=None):
         if HAS_CTK:
@@ -1200,29 +1385,19 @@ class DeskPilotApp:
 
     # ----- orb -----
     def _draw_orb(self):
+        if not HAS_PIL:
+            return
         import math
 
-        c = self.orb
-        c.delete("all")
-        cx, cy = 140, 120
-        color = FloatingBall.COLORS.get(self._orb_state, CYAN)
-        amp = 4 if self._orb_state in ("listening", "speaking") else 1.5
-        for r0, shade in ((108, "#0a1e42"), (92, "#0d2a5c"),
-                          (76, "#123a7a")):
-            r = r0 + amp * math.sin(self._orb_tick / 5 + r0)
-            c.create_oval(cx - r, cy - r, cx + r, cy + r,
-                          outline=shade, width=2)
-        for r, shade in ((62, "#0055ff"), (54, "#0088ff"),
-                         (46, "#00aaff"), (38, "#33c4ff")):
-            c.create_oval(cx - r, cy - r, cx + r, cy + r,
-                          fill=shade, outline="")
-        wave = []
-        for x in range(cx - 44, cx + 45, 4):
-            y = cy + 13 * math.sin((x - cx) / 16 + self._orb_tick / 4)
-            wave += [x, y]
-        c.create_line(wave, fill="#bdf3ff", width=3, smooth=True)
-        c.create_oval(cx - 62, cy - 62, cx + 62, cy + 62,
-                      outline=color, width=2)
+        state = self._orb_state
+        if state not in self._orb_frames:
+            self._orb_frames[state] = [
+                ImageTk.PhotoImage(render_orb(
+                    300, state, phase=k * math.pi / 6, bg=(5, 10, 24)))
+                for k in range(12)]
+        frame = self._orb_frames[state][self._orb_tick % 12]
+        self.orb.configure(image=frame)
+        self.orb.image = frame
 
     def _animate_orb(self):
         self._orb_tick += 1
@@ -1237,39 +1412,6 @@ class DeskPilotApp:
         self.ball.set_state(state)
 
     # ----- command bar -----
-    def _draw_bar(self, event=None):
-        bar = self._bar
-        w = bar.winfo_width()
-        if w < 200:
-            return
-        bar.delete("bar")
-        # Rounded outline.
-        pts = [32, 2, w - 32, 2, w - 2, 2, w - 2, 32, w - 2, 62,
-               w - 32, 62, 32, 62, 2, 62, 2, 32, 2, 2]
-        bar.create_polygon(pts, smooth=True, fill=PANEL,
-                           outline=ACCENT, width=2, tags="bar")
-        # Mic button (left circle + mic glyph drawn as shapes).
-        mic_fill = RED if self.voice.recording else PANEL2
-        bar.create_oval(10, 10, 54, 54, fill=mic_fill, outline="",
-                        tags=("bar", "mic"))
-        bar.create_oval(27, 20, 37, 36, fill=TEXT, outline="",
-                        tags=("bar", "mic"))
-        bar.create_arc(22, 26, 42, 44, start=180, extent=180,
-                       style="arc", outline=TEXT, width=2,
-                       tags=("bar", "mic"))
-        bar.create_line(32, 44, 32, 48, fill=TEXT, width=2,
-                        tags=("bar", "mic"))
-        # Send button (right circle + paper plane).
-        bar.create_oval(w - 54, 10, w - 10, 54, fill=PANEL2, outline="",
-                        tags=("bar", "send"))
-        bar.create_polygon([w - 42, 32, w - 22, 22, w - 28, 42,
-                            w - 32, 36], fill=TEXT, outline="",
-                           tags=("bar", "send"))
-        bar.tag_bind("mic", "<Button-1>", lambda e: self._toggle_talk())
-        bar.tag_bind("send", "<Button-1>", lambda e: self.run_task())
-        bar.create_window(66, 32, window=self.task, anchor="w",
-                          width=w - 132, height=44, tags="bar")
-
     def _placeholder_in(self, event=None):
         if self.task.get() == self._placeholder:
             self.task.delete(0, "end")
@@ -1573,10 +1715,10 @@ class DeskPilotApp:
     def _toggle_talk(self):
         self.voice.toggle_listen()
         if self.voice.recording:
-            self._draw_bar()
+            self._btn_style(self.mic_btn, bg=RED if self.voice.recording else PANEL2)
             self.bubble.show("Listening... speak your task.")
         else:
-            self._draw_bar()
+            self._btn_style(self.mic_btn, bg=RED if self.voice.recording else PANEL2)
 
     def _on_voice_status(self, text):
         self.root.after(0, lambda: self._voice_status(text))
@@ -1585,7 +1727,7 @@ class DeskPilotApp:
         self._write(text + "\n")
         self.bubble.show(text)
         if not self.voice.recording:
-            self._draw_bar()
+            self._btn_style(self.mic_btn, bg=RED if self.voice.recording else PANEL2)
             if not self._running:
                 self.root.after(3000, self.bubble.hide)
 
