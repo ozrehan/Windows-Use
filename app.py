@@ -23,15 +23,30 @@ from tkinter import scrolledtext
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(HERE, "run_task.py")
 
-BG = "#05080f"
-PANEL = "#0a0f1a"
+BG = "#050a18"
+SIDEBAR = "#070d1f"
+PANEL = "#0a1428"
+PANEL2 = "#0d1a33"
 CYAN = "#00d4ff"
+ACCENT = "#0088ff"
 GREEN = "#00ff9d"
 RED = "#ff3355"
 TEXT = "#e6f1ff"
 MUTED = "#7a8aa0"
-FONT = ("Consolas", 11)
-FONT_BIG = ("Consolas", 20, "bold")
+FONT = ("Segoe UI", 11)
+FONT_BIG = ("Segoe UI", 20, "bold")
+FONT_LOG = ("Consolas", 10)
+
+# Modern rounded widgets when available (installed by setup);
+# plain tkinter with the same layout as fallback.
+try:
+    import customtkinter as ctk
+
+    ctk.set_appearance_mode("dark")
+    HAS_CTK = True
+except Exception:
+    ctk = None
+    HAS_CTK = False
 
 
 class GlowOverlay:
@@ -907,107 +922,181 @@ class DeskPilotApp:
         self._live = False
         self.ball = FloatingBall(root, self._toggle_live)
 
-        header = tk.Frame(root, bg=BG)
-        header.pack(fill="x", padx=16, pady=(14, 2))
-        orb = tk.Canvas(header, width=54, height=54, bg=BG,
+        # ----- layout: sidebar + pages, like the reference design -----
+        self._activity_items = []
+        self._orb_state = "idle"
+        self._orb_tick = 0
+
+        sidebar = self._frame(root, SIDEBAR, radius=0)
+        sidebar.pack(side="left", fill="y")
+        sidebar.configure(width=196)
+        sidebar.pack_propagate(False)
+
+        logo_row = self._frame(sidebar, SIDEBAR, radius=0)
+        logo_row.pack(fill="x", padx=16, pady=(18, 22))
+        logo = tk.Canvas(logo_row, width=34, height=34, bg=SIDEBAR,
+                         highlightthickness=0)
+        logo.pack(side="left")
+        logo.create_oval(3, 3, 31, 31, outline=ACCENT, width=2)
+        logo.create_oval(9, 9, 25, 25, outline=CYAN, width=2)
+        logo.create_text(17, 17, text="D", fill=CYAN,
+                         font=("Segoe UI", 13, "bold"))
+        tk.Label(logo_row, text="DeskPilot", font=("Segoe UI", 15, "bold"),
+                 fg=TEXT, bg=SIDEBAR).pack(side="left", padx=(8, 0))
+
+        self._nav = {}
+        for name, glyph in (("Home", "\u2302"), ("Settings", "\u2699"),
+                            ("Shortcuts", "\u26a1"), ("About", "\u24d8")):
+            btn = self._button(sidebar, f"{glyph}  {name}", SIDEBAR, TEXT,
+                               command=lambda n=name: self._show_page(n),
+                               anchor="w")
+            btn.pack(fill="x", padx=12, pady=3, ipady=4)
+            self._nav[name] = btn
+
+        status_card = self._frame(sidebar, PANEL, radius=14)
+        status_card.pack(side="bottom", fill="x", padx=12, pady=14)
+        dot_row = self._frame(status_card, PANEL, radius=0)
+        dot_row.pack(fill="x", padx=12, pady=(10, 0))
+        dot = tk.Canvas(dot_row, width=12, height=12, bg=PANEL,
                         highlightthickness=0)
-        orb.pack(side="left", padx=(0, 10))
-        for r, shade in ((25, "#0055ff"), (19, "#00aaff"), (13, "#00d4ff")):
-            orb.create_oval(27 - r, 27 - r, 27 + r, 27 + r,
-                            outline=shade, width=2)
-        star = []
-        for dx, dy in ((0, -11), (3, -3), (11, 0), (3, 3),
-                       (0, 11), (-3, 3), (-11, 0), (-3, -3)):
-            star += [27 + dx, 27 + dy]
-        orb.create_polygon(star, fill="#4dd8ff", outline="#bdf3ff")
-        title_box = tk.Frame(header, bg=BG)
-        title_box.pack(side="left")
-        tk.Label(title_box, text="DESKPILOT", font=FONT_BIG, fg=CYAN,
-                 bg=BG).pack(anchor="w")
-        tk.Label(title_box, text="AI that runs your Windows",
-                 font=("Consolas", 9), fg=MUTED, bg=BG).pack(anchor="w")
-        self.status = tk.Label(header, text=" Ready ", font=FONT,
-                               fg=GREEN, bg=PANEL)
-        self.status.pack(side="right", ipady=4)
+        dot.pack(side="left")
+        self._status_dot = dot.create_oval(2, 2, 10, 10, fill=GREEN,
+                                           outline="")
+        self._status_dot_canvas = dot
+        self.status = tk.Label(dot_row, text="Agent Ready", font=FONT,
+                               fg=TEXT, bg=PANEL)
+        self.status.pack(side="left", padx=(6, 0))
+        tk.Label(status_card, text="On your command",
+                 font=("Segoe UI", 9), fg=MUTED, bg=PANEL).pack(
+                     anchor="w", padx=12, pady=(2, 10))
 
-        tk.Label(root, text="Type a task, press Talk, or click the "
-                 "floating ball for live conversation.",
-                 font=FONT, fg=MUTED, bg=BG).pack(anchor="w", padx=16)
+        content = self._frame(root, BG, radius=0)
+        content.pack(side="left", fill="both", expand=True)
+        self._pages = {}
+        for name in ("Home", "Settings", "Shortcuts", "About"):
+            page = self._frame(content, BG, radius=0)
+            self._pages[name] = page
 
-        task_row = tk.Frame(root, bg=BG)
-        task_row.pack(fill="x", padx=16, pady=(12, 8))
-        self.task = tk.Entry(task_row, font=FONT, bg=PANEL, fg=TEXT,
-                             insertbackground=CYAN, relief="flat")
-        self.task.pack(side="left", fill="x", expand=True, ipady=8)
+        # ----- Home: orb, command bar, activity -----
+        home = self._pages["Home"]
+        self.orb = tk.Canvas(home, width=280, height=240, bg=BG,
+                             highlightthickness=0)
+        self.orb.pack(pady=(18, 0))
+        self._draw_orb()
+        tk.Label(home, text="How can I help you today?",
+                 font=("Segoe UI", 20), fg=TEXT, bg=BG).pack(pady=(4, 16))
+
+        bar = tk.Canvas(home, height=64, bg=BG, highlightthickness=0)
+        bar.pack(fill="x", padx=36)
+        self._bar = bar
+        bar.bind("<Configure>", self._draw_bar)
+        self.task = self._entry(bar)
         self.task.bind("<Return>", lambda e: self.run_task())
-        self.talk_btn = tk.Button(task_row, text=" Talk ", font=FONT,
-                                  bg=PANEL, fg=CYAN, relief="flat",
-                                  activebackground=PANEL,
-                                  activeforeground=CYAN,
-                                  command=self._toggle_talk)
-        self.talk_btn.pack(side="left", padx=(8, 0), ipady=6)
-        self.live_btn = tk.Button(task_row, text=" Live talk ", font=FONT,
-                                  bg=PANEL, fg=GREEN, relief="flat",
-                                  activebackground=PANEL,
-                                  activeforeground=GREEN,
-                                  command=self._toggle_live)
-        self.live_btn.pack(side="left", padx=(8, 0), ipady=6)
+        self._placeholder = "Type a command or speak..."
+        if not HAS_CTK:
+            self.task.insert(0, self._placeholder)
+            self.task.configure(fg=MUTED)
+            self.task.bind("<FocusIn>", self._placeholder_in)
+            self.task.bind("<FocusOut>", self._placeholder_out)
+
+        pills = self._frame(home, BG, radius=0)
+        pills.pack(pady=(12, 4))
+        self.live_btn = self._button(pills, "Live talk", PANEL, GREEN,
+                                     command=self._toggle_live)
+        self.live_btn.pack(side="left", padx=4, ipady=3)
+        self.stop_btn = self._button(pills, "Stop", PANEL, RED,
+                                     command=self.stop_task)
+        self.stop_btn.pack(side="left", padx=4, ipady=3)
+        self._btn_state(self.stop_btn, False)
         self.vision = tk.BooleanVar(value=False)
         self.vision_box = tk.Checkbutton(
-            task_row, text="Vision", font=FONT, variable=self.vision,
+            pills, text="Vision", font=FONT, variable=self.vision,
             bg=BG, fg=MUTED, activebackground=BG, activeforeground=TEXT,
             selectcolor=PANEL, relief="flat")
-        self.vision_box.pack(side="left", padx=(8, 0))
-        self.run_btn = tk.Button(task_row, text=" Run ", font=FONT,
-                                 bg=CYAN, fg=BG, relief="flat",
-                                 activebackground=CYAN,
-                                 command=self.run_task)
-        self.run_btn.pack(side="left", padx=(8, 0), ipady=6)
-        self.stop_btn = tk.Button(task_row, text=" Stop ", font=FONT,
-                                  bg=RED, fg="#ffffff", relief="flat",
-                                  activebackground=RED,
-                                  command=self.stop_task,
-                                  state="disabled")
-        self.stop_btn.pack(side="left", padx=(8, 0), ipady=6)
+        self.vision_box.pack(side="left", padx=8)
 
-        # Cloud key: paste a free Groq/Gemini key once and DeskPilot
-        # saves it to api_key.txt itself. The key stays on this laptop
-        # only - it is never put in config.json (public on GitHub).
-        key_row = tk.Frame(root, bg=BG)
-        key_row.pack(fill="x", padx=16, pady=(0, 8))
+        activity = self._frame(home, PANEL, radius=16)
+        activity.pack(fill="both", expand=True, padx=36, pady=(10, 18))
+        act_head = self._frame(activity, PANEL, radius=0)
+        act_head.pack(fill="x", padx=16, pady=(12, 6))
+        tk.Label(act_head, text="Activity", font=("Segoe UI", 13, "bold"),
+                 fg=TEXT, bg=PANEL).pack(side="left")
+        clear = self._button(act_head, "Clear", PANEL2, MUTED,
+                             command=self._clear_activity)
+        clear.pack(side="right", ipady=2)
+        self._activity_box = self._frame(activity, PANEL, radius=0)
+        self._activity_box.pack(fill="both", expand=True, padx=16,
+                                pady=(0, 12))
+
+        # ----- Settings: key, voice, log -----
+        settings = self._pages["Settings"]
+        tk.Label(settings, text="Settings", font=FONT_BIG, fg=TEXT,
+                 bg=BG).pack(anchor="w", padx=36, pady=(24, 16))
+        key_row = self._frame(settings, BG, radius=0)
+        key_row.pack(fill="x", padx=36, pady=(0, 8))
         tk.Label(key_row, text="Cloud key:", font=FONT, fg=MUTED,
                  bg=BG).pack(side="left")
-        self.key_entry = tk.Entry(key_row, font=FONT, bg=PANEL, fg=TEXT,
-                                  insertbackground=CYAN, relief="flat",
-                                  show="*")
+        self.key_entry = self._entry(key_row, show="*")
         self.key_entry.pack(side="left", fill="x", expand=True,
                             padx=(8, 0), ipady=6)
         self.key_entry.bind("<Return>", lambda e: self._save_key())
-        tk.Button(key_row, text=" Save key ", font=FONT, bg=PANEL,
-                  fg=CYAN, relief="flat", activebackground=PANEL,
-                  activeforeground=CYAN,
-                  command=self._save_key).pack(side="left", padx=(8, 0),
-                                               ipady=4)
+        self._button(key_row, "Save key", PANEL, CYAN,
+                     command=self._save_key).pack(side="left",
+                                                  padx=(8, 0), ipady=4)
         self.key_status = tk.Label(key_row, text="", font=FONT,
                                    fg=GREEN, bg=BG)
         self.key_status.pack(side="left", padx=(8, 0))
         self.voice_on = tk.BooleanVar(value=True)
         tk.Checkbutton(
-            key_row, text="Voice replies", font=FONT,
+            settings, text="Voice replies", font=FONT,
             variable=self.voice_on, bg=BG, fg=MUTED,
             activebackground=BG, activeforeground=TEXT,
-            selectcolor=PANEL, relief="flat").pack(side="left",
-                                                   padx=(8, 0))
-
+            selectcolor=PANEL, relief="flat").pack(anchor="w", padx=36)
+        self.footer = tk.Label(settings, text=self._footer_text(),
+                               font=("Segoe UI", 9), fg=MUTED, bg=BG,
+                               wraplength=640, justify="left")
+        self.footer.pack(anchor="w", padx=36, pady=(8, 10))
         self.log = scrolledtext.ScrolledText(
-            root, font=FONT, bg=PANEL, fg=TEXT, relief="flat",
+            settings, font=FONT_LOG, bg=PANEL, fg=TEXT, relief="flat",
             insertbackground=CYAN, state="disabled")
-        self.log.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        self.log.pack(fill="both", expand=True, padx=36, pady=(0, 18))
 
-        self.footer = tk.Label(root, text=self._footer_text(),
-                               font=("Consolas", 9), fg=MUTED, bg=BG,
-                               wraplength=720, justify="left")
-        self.footer.pack(anchor="w", padx=16, pady=(0, 12))
+        # ----- Shortcuts: one-tap example tasks -----
+        shortcuts = self._pages["Shortcuts"]
+        tk.Label(shortcuts, text="Shortcuts", font=FONT_BIG, fg=TEXT,
+                 bg=BG).pack(anchor="w", padx=36, pady=(24, 16))
+        for label, task in (
+                ("Open Notepad and type hello",
+                 "open notepad and type hello"),
+                ("Word page about APJ Abdul Kalam",
+                 "open microsoft word and write total page about "
+                 "apj abdul kalam"),
+                ("WhatsApp message",
+                 "open whatsapp and message to jashwanth hi"),
+                ("Chrome search",
+                 "open chrome and search for the weather in Hyderabad"),
+                ("Calculator", "open calculator")):
+            self._button(shortcuts, label, PANEL, TEXT,
+                         command=lambda t=task: self._use_shortcut(t),
+                         anchor="w").pack(fill="x", padx=36, pady=4,
+                                          ipady=5)
+
+        # ----- About -----
+        about = self._pages["About"]
+        tk.Label(about, text="About DeskPilot", font=FONT_BIG, fg=TEXT,
+                 bg=BG).pack(anchor="w", padx=36, pady=(24, 16))
+        tk.Label(about, text="AI that runs your Windows. It reads the "
+                 "screen as text, clicks and types with your cursor, "
+                 "talks and listens live, and shows a blue frame "
+                 "while it is in control. Press Esc anytime to take "
+                 "back control.\n\nBuilt on Windows-Use (MIT) by "
+                 "Jeomon George. Brain: Gemini free tier with "
+                 "automatic fallback, or local Ollama.",
+                 font=FONT, fg=MUTED, bg=BG, wraplength=620,
+                 justify="left").pack(anchor="w", padx=36)
+
+        self._show_page("Home")
+        self.root.after(90, self._animate_orb)
 
         self.task.focus_set()
         self.root.after(150, self._drain)
@@ -1028,6 +1117,208 @@ class DeskPilotApp:
             self._write("Blue frame could not start on this screen. "
                         "Tell Lupus - the task still runs without it.\n")
 
+    # ----- widget factories (customtkinter when available) -----
+    def _frame(self, parent, color, radius=12):
+        if HAS_CTK:
+            return ctk.CTkFrame(parent, fg_color=color,
+                                corner_radius=radius)
+        return tk.Frame(parent, bg=color)
+
+    def _button(self, parent, text, bg, fg, command=None, anchor=None):
+        if HAS_CTK:
+            return ctk.CTkButton(parent, text=text, font=FONT,
+                                 fg_color=bg, hover_color=PANEL2,
+                                 text_color=fg, corner_radius=12,
+                                 anchor=anchor or "center",
+                                 command=command)
+        return tk.Button(parent, text=text, font=FONT, bg=bg, fg=fg,
+                         relief="flat", activebackground=PANEL2,
+                         activeforeground=fg, anchor=anchor or "center",
+                         command=command)
+
+    def _entry(self, parent, show=None):
+        if HAS_CTK:
+            entry = ctk.CTkEntry(
+                parent, font=("Segoe UI", 13), fg_color=PANEL,
+                border_color=PANEL, text_color=TEXT, corner_radius=16,
+                placeholder_text="Type a command or speak...",
+                show=show or "")
+            return entry
+        return tk.Entry(parent, font=("Segoe UI", 13), bg=PANEL, fg=TEXT,
+                        insertbackground=CYAN, relief="flat",
+                        show=show or "")
+
+    def _btn_style(self, btn, text=None, bg=None, fg=None):
+        try:
+            if HAS_CTK:
+                kw = {}
+                if text is not None:
+                    kw["text"] = text
+                if bg is not None:
+                    kw["fg_color"] = bg
+                if fg is not None:
+                    kw["text_color"] = fg
+                btn.configure(**kw)
+            else:
+                kw = {}
+                if text is not None:
+                    kw["text"] = text
+                if bg is not None:
+                    kw["bg"] = bg
+                if fg is not None:
+                    kw["fg"] = fg
+                btn.configure(**kw)
+        except Exception:
+            pass
+
+    def _btn_state(self, btn, enabled):
+        try:
+            btn.configure(state="normal" if enabled else "disabled")
+        except Exception:
+            pass
+
+    # ----- pages -----
+    def _show_page(self, name):
+        for page_name, page in self._pages.items():
+            if page_name == name:
+                page.pack(fill="both", expand=True)
+            else:
+                page.pack_forget()
+        for nav_name, btn in self._nav.items():
+            if nav_name == name:
+                self._btn_style(btn, bg="#123a7a", fg=TEXT)
+            else:
+                self._btn_style(btn, bg=SIDEBAR, fg=MUTED)
+
+    def _use_shortcut(self, task):
+        self._show_page("Home")
+        self.task.delete(0, "end")
+        self.task.insert(0, task)
+        if not HAS_CTK:
+            self.task.configure(fg=TEXT)
+        self.task.focus_set()
+
+    # ----- orb -----
+    def _draw_orb(self):
+        import math
+
+        c = self.orb
+        c.delete("all")
+        cx, cy = 140, 120
+        color = FloatingBall.COLORS.get(self._orb_state, CYAN)
+        amp = 4 if self._orb_state in ("listening", "speaking") else 1.5
+        for r0, shade in ((108, "#0a1e42"), (92, "#0d2a5c"),
+                          (76, "#123a7a")):
+            r = r0 + amp * math.sin(self._orb_tick / 5 + r0)
+            c.create_oval(cx - r, cy - r, cx + r, cy + r,
+                          outline=shade, width=2)
+        for r, shade in ((62, "#0055ff"), (54, "#0088ff"),
+                         (46, "#00aaff"), (38, "#33c4ff")):
+            c.create_oval(cx - r, cy - r, cx + r, cy + r,
+                          fill=shade, outline="")
+        wave = []
+        for x in range(cx - 44, cx + 45, 4):
+            y = cy + 13 * math.sin((x - cx) / 16 + self._orb_tick / 4)
+            wave += [x, y]
+        c.create_line(wave, fill="#bdf3ff", width=3, smooth=True)
+        c.create_oval(cx - 62, cy - 62, cx + 62, cy + 62,
+                      outline=color, width=2)
+
+    def _animate_orb(self):
+        self._orb_tick += 1
+        try:
+            self._draw_orb()
+        except Exception:
+            pass
+        self.root.after(90, self._animate_orb)
+
+    def _set_ui_state(self, state):
+        self._orb_state = state
+        self.ball.set_state(state)
+
+    # ----- command bar -----
+    def _draw_bar(self, event=None):
+        bar = self._bar
+        w = bar.winfo_width()
+        if w < 200:
+            return
+        bar.delete("bar")
+        # Rounded outline.
+        pts = [32, 2, w - 32, 2, w - 2, 2, w - 2, 32, w - 2, 62,
+               w - 32, 62, 32, 62, 2, 62, 2, 32, 2, 2]
+        bar.create_polygon(pts, smooth=True, fill=PANEL,
+                           outline=ACCENT, width=2, tags="bar")
+        # Mic button (left circle + mic glyph drawn as shapes).
+        mic_fill = RED if self.voice.recording else PANEL2
+        bar.create_oval(10, 10, 54, 54, fill=mic_fill, outline="",
+                        tags=("bar", "mic"))
+        bar.create_oval(27, 20, 37, 36, fill=TEXT, outline="",
+                        tags=("bar", "mic"))
+        bar.create_arc(22, 26, 42, 44, start=180, extent=180,
+                       style="arc", outline=TEXT, width=2,
+                       tags=("bar", "mic"))
+        bar.create_line(32, 44, 32, 48, fill=TEXT, width=2,
+                        tags=("bar", "mic"))
+        # Send button (right circle + paper plane).
+        bar.create_oval(w - 54, 10, w - 10, 54, fill=PANEL2, outline="",
+                        tags=("bar", "send"))
+        bar.create_polygon([w - 42, 32, w - 22, 22, w - 28, 42,
+                            w - 32, 36], fill=TEXT, outline="",
+                           tags=("bar", "send"))
+        bar.tag_bind("mic", "<Button-1>", lambda e: self._toggle_talk())
+        bar.tag_bind("send", "<Button-1>", lambda e: self.run_task())
+        bar.create_window(66, 32, window=self.task, anchor="w",
+                          width=w - 132, height=44, tags="bar")
+
+    def _placeholder_in(self, event=None):
+        if self.task.get() == self._placeholder:
+            self.task.delete(0, "end")
+            self.task.configure(fg=TEXT)
+
+    def _placeholder_out(self, event=None):
+        if not self.task.get().strip():
+            self.task.delete(0, "end")
+            self.task.insert(0, self._placeholder)
+            self.task.configure(fg=MUTED)
+
+    def _task_text(self):
+        text = self.task.get().strip()
+        if text == getattr(self, "_placeholder", ""):
+            return ""
+        return text
+
+    # ----- activity feed -----
+    def _add_activity(self, text):
+        if not text:
+            return
+        if self._activity_items and self._activity_items[-1][1] == text:
+            return
+        import time as _time
+
+        stamp = _time.strftime("%H:%M")
+        self._activity_items.append((stamp, text))
+        self._activity_items = self._activity_items[-8:]
+        for child in self._activity_box.winfo_children():
+            child.destroy()
+        dots = (GREEN, CYAN, "#b388ff", ACCENT)
+        for i, (when, what) in enumerate(reversed(self._activity_items)):
+            row = self._frame(self._activity_box, PANEL, radius=0)
+            row.pack(fill="x", pady=3)
+            dot = tk.Canvas(row, width=12, height=12, bg=PANEL,
+                            highlightthickness=0)
+            dot.pack(side="left", pady=4)
+            dot.create_oval(2, 2, 10, 10, fill=dots[i % len(dots)],
+                            outline="")
+            tk.Label(row, text=when, font=FONT, fg=MUTED,
+                     bg=PANEL).pack(side="left", padx=(6, 14))
+            tk.Label(row, text=what, font=FONT, fg=TEXT, bg=PANEL,
+                     anchor="w").pack(side="left", fill="x", expand=True)
+
+    def _clear_activity(self):
+        self._activity_items = []
+        for child in self._activity_box.winfo_children():
+            child.destroy()
+
     def _write(self, text):
         self.log.configure(state="normal")
         self.log.insert("end", text)
@@ -1035,7 +1326,12 @@ class DeskPilotApp:
         self.log.configure(state="disabled")
 
     def _set_status(self, text, color):
-        self.status.configure(text=text, fg=color)
+        self.status.configure(text=text)
+        try:
+            self._status_dot_canvas.itemconfigure(self._status_dot,
+                                                  fill=color)
+        except Exception:
+            pass
 
     def _saved_keys(self):
         """Saved cloud keys by provider, from api_key.txt lines."""
@@ -1112,7 +1408,7 @@ class DeskPilotApp:
     def run_task(self):
         if self._running:
             return
-        task = self.task.get().strip()
+        task = self._task_text()
         if not task:
             self._write("Type a task first, then press Run.\n")
             return
@@ -1143,10 +1439,9 @@ class DeskPilotApp:
             self._write("Blue frame could not start on this screen; "
                         "the task still runs. Press Esc to stop.\n")
         self.bubble.show("On it...")
-        self.ball.set_state("working")
+        self._set_ui_state("working")
         self.emergency.start()
-        self.run_btn.configure(state="disabled")
-        self.stop_btn.configure(state="normal")
+        self._btn_state(self.stop_btn, True)
         self._set_status("Working...", CYAN)
         self._write(f"\n>>> {task}\n")
         self._write("Blue frame on: DeskPilot is controlling. "
@@ -1176,6 +1471,7 @@ class DeskPilotApp:
             bubble = bubble_text_for_line(line)
             if bubble:
                 self.bubble.set_text(bubble)
+                self._add_activity(bubble)
             spoken = speak_text_for_line(line)
             if spoken and self.voice_on.get():
                 self.voice.speak(spoken)
@@ -1193,13 +1489,12 @@ class DeskPilotApp:
         self._proc = None
         self._running = False
         self._voice_task = False
-        self.ball.set_state("listening" if self._live else "idle")
+        self._set_ui_state("listening" if self._live else "idle")
         self.glow.hide()
         self.emergency.stop()
         # Let the final bubble message linger a moment, then fade out.
         self.root.after(3000, self.bubble.hide)
-        self.run_btn.configure(state="normal")
-        self.stop_btn.configure(state="disabled")
+        self._btn_state(self.stop_btn, False)
         if stopping:
             # The user pressed Stop: terminated on purpose, not an error.
             self._set_status("Stopped", RED)
@@ -1218,27 +1513,27 @@ class DeskPilotApp:
     # ----- live conversation -----
     def _on_speaking(self, speaking):
         if speaking:
-            self.ball.set_state("speaking")
+            self._set_ui_state("speaking")
         elif self._running:
-            self.ball.set_state("working")
+            self._set_ui_state("working")
         elif self._live:
-            self.ball.set_state("listening")
+            self._set_ui_state("listening")
         else:
-            self.ball.set_state("idle")
+            self._set_ui_state("idle")
 
     def _toggle_live(self):
         if self._live:
             self._live = False
             self.voice.barge_in = False
             self.voice.stop_speaking()
-            self.live_btn.configure(text=" Live talk ", bg=PANEL, fg=GREEN)
-            self.ball.set_state("idle")
+            self._btn_style(self.live_btn, text="Live talk", bg=PANEL, fg=GREEN)
+            self._set_ui_state("idle")
             self._write("Live talk off.\n")
             self.bubble.hide()
             return
         self._live = True
         self.voice.barge_in = True
-        self.live_btn.configure(text=" Live: ON ", bg=GREEN, fg=BG)
+        self._btn_style(self.live_btn, text="Live: ON", bg=GREEN, fg=BG)
         self._write("Live talk on. Just speak - DeskPilot listens, "
                     "does the task, talks back. Talk over it anytime "
                     "to interrupt. Click the ball or Live to stop.\n")
@@ -1255,7 +1550,7 @@ class DeskPilotApp:
                 _time.sleep(0.2)
             if not self._live:
                 break
-            self.root.after(0, lambda: self.ball.set_state("listening"))
+            self.root.after(0, lambda: self._set_ui_state("listening"))
             self.root.after(0, lambda: self.bubble.show("Listening..."))
             text = self.voice.listen_once()
             if not self._live:
@@ -1278,11 +1573,10 @@ class DeskPilotApp:
     def _toggle_talk(self):
         self.voice.toggle_listen()
         if self.voice.recording:
-            self.talk_btn.configure(text=" Listening... ", bg=RED,
-                                    fg="#ffffff")
+            self._draw_bar()
             self.bubble.show("Listening... speak your task.")
         else:
-            self.talk_btn.configure(text=" Talk ", bg=PANEL, fg=CYAN)
+            self._draw_bar()
 
     def _on_voice_status(self, text):
         self.root.after(0, lambda: self._voice_status(text))
@@ -1291,7 +1585,7 @@ class DeskPilotApp:
         self._write(text + "\n")
         self.bubble.show(text)
         if not self.voice.recording:
-            self.talk_btn.configure(text=" Talk ", bg=PANEL, fg=CYAN)
+            self._draw_bar()
             if not self._running:
                 self.root.after(3000, self.bubble.hide)
 
@@ -1299,6 +1593,8 @@ class DeskPilotApp:
         self._write(f"Heard: {text}\n")
         self.task.delete(0, "end")
         self.task.insert(0, text)
+        if not HAS_CTK:
+            self.task.configure(fg=TEXT)
         self._voice_task = True
         if self.voice_on.get():
             self.voice.speak("On it.")
@@ -1309,7 +1605,7 @@ class DeskPilotApp:
             return
         self._stopping = True
         self._set_status("Stopping...", RED)
-        self.stop_btn.configure(state="disabled")
+        self._btn_state(self.stop_btn, False)
         try:
             self._proc.terminate()
         except Exception:
