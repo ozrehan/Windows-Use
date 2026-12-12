@@ -141,13 +141,13 @@ if not exist .installed-voice (
   if not errorlevel 1 echo ok > .installed-voice
 )
 if not exist .installed-ui (
-  .venv\Scripts\python.exe -c "import customtkinter" >nul 2>&1
+  .venv\Scripts\python.exe -c "import customtkinter, PIL" >nul 2>&1
   if errorlevel 1 (
     echo Installing the modern interface package...
     call :ensure_pip
-    !PIPCMD! customtkinter
+    !PIPCMD! customtkinter pillow
   )
-  .venv\Scripts\python.exe -c "import customtkinter" >nul 2>&1
+  .venv\Scripts\python.exe -c "import customtkinter, PIL" >nul 2>&1
   if not errorlevel 1 echo ok > .installed-ui
 )
 exit /b 0
