@@ -46,7 +46,7 @@ class GlowOverlay:
     # Outer to inner: deep blue fading up to bright cyan.
     SHADES = ("#0033aa", "#0055ff", "#0088ff", "#00aaff",
               "#00ccff", "#66eaff")
-    THICK = 24
+    THICK = 28
 
     def __init__(self, root):
         self.root = root
@@ -383,27 +383,35 @@ class StatusBubble:
 
 
 class Voice:
-    """Two-way voice: hear tasks, speak answers.
+    """Live two-way voice, like Gemini: talk, interrupt, reply.
 
-    Listening uses faster-whisper on this laptop. Speaking uses a
-    natural Microsoft voice over the internet, with the built-in
-    Windows voice as offline fallback. Every part is optional: if
-    the voice packages are missing, DeskPilot says so and text
-    mode keeps working.
+    Listening uses faster-whisper on this laptop with silence
+    detection, so you just speak and stop. Speaking uses a natural
+    Microsoft voice; if you start talking while it speaks, it stops
+    and listens (barge-in). Every part is optional: if the voice
+    packages are missing, DeskPilot says so and text mode works.
     """
 
     def __init__(self, root, on_text, on_status):
         self.root = root
         self.on_text = on_text
         self.on_status = on_status
+        self.on_speaking = None  # optional callback(bool)
         self._recording = False
         self._frames = []
         self._stream = None
         self._model = None
         self._speak_queue = queue.Queue()
+        self._speaking = False
+        self._stop_speak = threading.Event()
+        self.barge_in = False  # monitor mic while speaking
         threading.Thread(target=self._speak_loop, daemon=True).start()
 
-    # ----- listening -----
+    @property
+    def speaking(self):
+        return self._speaking
+
+    # ----- listening (push-to-talk) -----
     def toggle_listen(self):
         if self._recording:
             self._stop_listen()
@@ -421,6 +429,7 @@ class Voice:
             self.on_status("Voice packages are not installed. Run "
                            "start-deskpilot.bat once to add them.")
             return
+        self.stop_speaking()
         self._frames = []
 
         def callback(indata, frames, time_info, status):
@@ -447,23 +456,26 @@ class Voice:
             pass
         self._stream = None
         self.on_status("Hearing you... turning speech into text.")
-        threading.Thread(target=self._transcribe, daemon=True).start()
+        threading.Thread(target=self._transcribe_and_deliver,
+                         daemon=True).start()
 
-    def _transcribe(self):
+    def _transcribe_frames(self, frames):
+        import numpy as np
+        from faster_whisper import WhisperModel
+
+        if self._model is None:
+            self.on_status("Loading the voice model, one time...")
+            self._model = WhisperModel("base", device="auto",
+                                       compute_type="int8")
+        if not frames:
+            return ""
+        audio = np.concatenate(frames, axis=0).flatten()
+        segments, _info = self._model.transcribe(audio, language="en")
+        return " ".join(seg.text.strip() for seg in segments).strip()
+
+    def _transcribe_and_deliver(self):
         try:
-            import numpy as np
-            from faster_whisper import WhisperModel
-
-            if self._model is None:
-                self.on_status("Loading the voice model, one time...")
-                self._model = WhisperModel("base", device="auto",
-                                           compute_type="int8")
-            if not self._frames:
-                self.on_status("I did not hear anything. Try again.")
-                return
-            audio = np.concatenate(self._frames, axis=0).flatten()
-            segments, _info = self._model.transcribe(audio, language="en")
-            text = " ".join(seg.text.strip() for seg in segments).strip()
+            text = self._transcribe_frames(self._frames)
         except Exception as exc:
             self.on_status(f"Voice failed: {exc}")
             return
@@ -472,18 +484,105 @@ class Voice:
         else:
             self.on_status("I did not catch that. Try again.")
 
-    # ----- speaking -----
+    # ----- listening (live: speak, pause, done) -----
+    def listen_once(self, wait_seconds=25):
+        """Block until the user speaks and pauses. Returns text.
+
+        Silence detection: recording starts when the mic hears a
+        voice and ends after about 1.4 seconds of quiet, so the
+        conversation flows without pressing anything.
+        """
+        import time as _time
+
+        try:
+            import sounddevice as sd
+        except Exception:
+            self.on_status("Voice packages are not installed. Run "
+                           "start-deskpilot.bat once to add them.")
+            return ""
+        frames = []
+        levels = []
+
+        def callback(indata, n, time_info, status):
+            frames.append(indata.copy())
+            levels.append(float((indata ** 2).mean() ** 0.5))
+
+        try:
+            stream = sd.InputStream(samplerate=16000, channels=1,
+                                    dtype="float32", callback=callback)
+            stream.start()
+        except Exception as exc:
+            self.on_status(f"Could not open the microphone: {exc}")
+            return ""
+        self._recording = True
+        started = None
+        last_voice = None
+        t0 = _time.time()
+        try:
+            while True:
+                _time.sleep(0.1)
+                now = _time.time()
+                loud = levels and max(levels[-3:]) > 0.02
+                if loud:
+                    if started is None:
+                        started = now
+                    last_voice = now
+                if started is None and now - t0 > wait_seconds:
+                    return ""
+                if started is not None and now - last_voice > 1.4:
+                    break
+                if started is not None and now - started > 30:
+                    break
+        finally:
+            self._recording = False
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+        try:
+            return self._transcribe_frames(frames)
+        except Exception as exc:
+            self.on_status(f"Voice failed: {exc}")
+            return ""
+
+    # ----- speaking (interruptible) -----
     def speak(self, text):
         if text:
             self._speak_queue.put(text)
 
+    def stop_speaking(self):
+        """Stop talking right now and drop anything queued."""
+        self._stop_speak.set()
+        try:
+            while True:
+                self._speak_queue.get_nowait()
+        except queue.Empty:
+            pass
+        if sys.platform == "win32":
+            try:
+                import ctypes
+
+                winmm = ctypes.windll.winmm
+                winmm.mciSendStringW("stop deskpilot_tts", None, 0, None)
+                winmm.mciSendStringW("close deskpilot_tts", None, 0, None)
+            except Exception:
+                pass
+
     def _speak_loop(self):
         while True:
             text = self._speak_queue.get()
+            self._stop_speak.clear()
+            self._speaking = True
+            if self.on_speaking:
+                self.root.after(0, lambda: self.on_speaking(True))
             try:
                 self._speak_once(text)
             except Exception:
                 pass
+            self._speaking = False
+            if self.on_speaking:
+                self.root.after(0, lambda: self.on_speaking(False))
 
     def _speak_once(self, text):
         # Natural voice first (needs internet), Windows voice fallback.
@@ -501,10 +600,14 @@ class Voice:
                 await comm.save(path)
 
             asyncio.run(_make())
+            if self._stop_speak.is_set():
+                return
             if sys.platform == "win32" and self._play_mp3(path):
                 return
         except Exception:
             pass
+        if self._stop_speak.is_set():
+            return
         try:
             import pyttsx3
 
@@ -517,6 +620,9 @@ class Voice:
             pass
 
     def _play_mp3(self, path):
+        """Play with barge-in: if the user starts talking, stop."""
+        import time as _time
+
         try:
             import ctypes
 
@@ -524,8 +630,46 @@ class Voice:
             winmm.mciSendStringW(
                 f'open "{path}" type mpegvideo alias deskpilot_tts',
                 None, 0, None)
-            winmm.mciSendStringW("play deskpilot_tts wait", None, 0, None)
-            winmm.mciSendStringW("close deskpilot_tts", None, 0, None)
+            winmm.mciSendStringW("play deskpilot_tts", None, 0, None)
+            monitor = None
+            levels = []
+            if self.barge_in:
+                try:
+                    import sounddevice as sd
+
+                    def callback(indata, n, time_info, status):
+                        levels.append(float((indata ** 2).mean() ** 0.5))
+
+                    monitor = sd.InputStream(
+                        samplerate=16000, channels=1, dtype="float32",
+                        callback=callback)
+                    monitor.start()
+                except Exception:
+                    monitor = None
+            buf = ctypes.create_unicode_buffer(64)
+            try:
+                while True:
+                    if self._stop_speak.is_set():
+                        break
+                    # Barge-in: sustained loud voice over the speaker.
+                    if len(levels) >= 6 and \
+                            sum(1 for v in levels[-6:] if v > 0.10) >= 5:
+                        self.on_status("You interrupted - listening.")
+                        break
+                    winmm.mciSendStringW("status deskpilot_tts mode",
+                                         buf, 64, None)
+                    if buf.value != "playing":
+                        break
+                    _time.sleep(0.1)
+            finally:
+                if monitor is not None:
+                    try:
+                        monitor.stop()
+                        monitor.close()
+                    except Exception:
+                        pass
+                winmm.mciSendStringW("stop deskpilot_tts", None, 0, None)
+                winmm.mciSendStringW("close deskpilot_tts", None, 0, None)
             return True
         except Exception:
             return False
@@ -627,6 +771,122 @@ class ClickRipple:
             self.win = None
 
 
+class FloatingBall:
+    """Gemini-style floating orb, always on screen.
+
+    Click it to start or stop live talk. Drag it anywhere. Its
+    colour shows the state: cyan idle, green listening, blue
+    working, bright pulsing while speaking.
+    """
+
+    SIZE = 96
+    COLORS = {"idle": "#00d4ff", "listening": "#00ff9d",
+              "working": "#0088ff", "speaking": "#66eaff"}
+
+    def __init__(self, root, on_click):
+        self.root = root
+        self.on_click = on_click
+        self.win = None
+        self.state = "idle"
+        self._anim_job = None
+        self._tick = 0
+        self._drag = None
+        try:
+            self._build()
+            self._animate()
+        except Exception:
+            self.win = None  # the ball must never break the app
+
+    def _build(self):
+        win = tk.Toplevel(self.root)
+        self.win = win
+        width = win.winfo_screenwidth()
+        height = win.winfo_screenheight()
+        win.overrideredirect(True)
+        win.geometry(f"{self.SIZE}x{self.SIZE}"
+                     f"+{width - self.SIZE - 36}+{height - self.SIZE - 90}")
+        win.attributes("-topmost", True)
+        key = "#010203"
+        win.configure(bg=key)
+        if sys.platform == "win32":
+            try:
+                win.attributes("-transparentcolor", key)
+            except Exception:
+                pass
+        canvas = tk.Canvas(win, width=self.SIZE, height=self.SIZE,
+                           bg=key, highlightthickness=0, cursor="hand2")
+        canvas.pack()
+        self._canvas = canvas
+        c = self.SIZE // 2
+        self._rings = []
+        for r in (44, 36, 28):
+            ring = canvas.create_oval(c - r, c - r, c + r, c + r,
+                                      outline=self.COLORS["idle"], width=2)
+            self._rings.append(ring)
+        canvas.create_oval(c - 24, c - 24, c + 24, c + 24,
+                           fill="#0a1626", outline="")
+        star = []
+        for dx, dy in ((0, -17), (4, -4), (17, 0), (4, 4),
+                       (0, 17), (-4, 4), (-17, 0), (-4, -4)):
+            star += [c + dx, c + dy]
+        self._star = canvas.create_polygon(star, fill="#4dd8ff",
+                                           outline="#bdf3ff")
+        canvas.bind("<ButtonPress-1>", self._press)
+        canvas.bind("<B1-Motion>", self._motion)
+        canvas.bind("<ButtonRelease-1>", self._release)
+
+    def _press(self, event):
+        self._drag = (event.x_root, event.y_root,
+                      self.win.winfo_x(), self.win.winfo_y(), False)
+
+    def _motion(self, event):
+        if not self._drag:
+            return
+        x0, y0, wx, wy, _moved = self._drag
+        dx, dy = event.x_root - x0, event.y_root - y0
+        if abs(dx) + abs(dy) > 5:
+            self._drag = (x0, y0, wx, wy, True)
+            self.win.geometry(f"+{wx + dx}+{wy + dy}")
+
+    def _release(self, event):
+        moved = self._drag[4] if self._drag else True
+        self._drag = None
+        if not moved and self.on_click:
+            self.on_click()
+
+    def set_state(self, state):
+        self.state = state
+        if self.win is None:
+            return
+        try:
+            color = self.COLORS.get(state, self.COLORS["idle"])
+            for ring in self._rings:
+                self._canvas.itemconfigure(ring, outline=color)
+            self._canvas.itemconfigure(self._star, fill=color)
+        except Exception:
+            pass
+
+    def _animate(self):
+        if self.win is None:
+            return
+        self._tick += 1
+        try:
+            import math
+
+            c = self.SIZE // 2
+            base = (44, 36, 28)
+            amp = 3 if self.state in ("listening", "speaking") else 1
+            for ring, r0 in zip(self._rings, base):
+                r = r0 + amp * math.sin(self._tick / 4 + r0)
+                self._canvas.coords(ring, c - r, c - r, c + r, c + r)
+            if self._tick % 12 == 0:
+                self.win.attributes("-topmost", True)
+                self.win.lift()
+        except Exception:
+            pass
+        self._anim_job = self.root.after(90, self._animate)
+
+
 class DeskPilotApp:
     def __init__(self, root):
         self.root = root
@@ -642,18 +902,36 @@ class DeskPilotApp:
         self.bubble = StatusBubble(root)
         self.ripple = ClickRipple(root)
         self.voice = Voice(root, self._on_voice_text, self._on_voice_status)
+        self.voice.on_speaking = self._on_speaking
         self._voice_task = False
+        self._live = False
+        self.ball = FloatingBall(root, self._toggle_live)
 
         header = tk.Frame(root, bg=BG)
         header.pack(fill="x", padx=16, pady=(14, 2))
-        tk.Label(header, text="DESKPILOT", font=FONT_BIG, fg=CYAN,
-                 bg=BG).pack(side="left")
-        self.status = tk.Label(header, text="Ready", font=FONT,
-                               fg=GREEN, bg=BG)
-        self.status.pack(side="right")
+        orb = tk.Canvas(header, width=54, height=54, bg=BG,
+                        highlightthickness=0)
+        orb.pack(side="left", padx=(0, 10))
+        for r, shade in ((25, "#0055ff"), (19, "#00aaff"), (13, "#00d4ff")):
+            orb.create_oval(27 - r, 27 - r, 27 + r, 27 + r,
+                            outline=shade, width=2)
+        star = []
+        for dx, dy in ((0, -11), (3, -3), (11, 0), (3, 3),
+                       (0, 11), (-3, 3), (-11, 0), (-3, -3)):
+            star += [27 + dx, 27 + dy]
+        orb.create_polygon(star, fill="#4dd8ff", outline="#bdf3ff")
+        title_box = tk.Frame(header, bg=BG)
+        title_box.pack(side="left")
+        tk.Label(title_box, text="DESKPILOT", font=FONT_BIG, fg=CYAN,
+                 bg=BG).pack(anchor="w")
+        tk.Label(title_box, text="AI that runs your Windows",
+                 font=("Consolas", 9), fg=MUTED, bg=BG).pack(anchor="w")
+        self.status = tk.Label(header, text=" Ready ", font=FONT,
+                               fg=GREEN, bg=PANEL)
+        self.status.pack(side="right", ipady=4)
 
-        tk.Label(root, text="AI that runs your Windows - type a task, "
-                 "it clicks and types for you.",
+        tk.Label(root, text="Type a task, press Talk, or click the "
+                 "floating ball for live conversation.",
                  font=FONT, fg=MUTED, bg=BG).pack(anchor="w", padx=16)
 
         task_row = tk.Frame(root, bg=BG)
@@ -668,6 +946,12 @@ class DeskPilotApp:
                                   activeforeground=CYAN,
                                   command=self._toggle_talk)
         self.talk_btn.pack(side="left", padx=(8, 0), ipady=6)
+        self.live_btn = tk.Button(task_row, text=" Live talk ", font=FONT,
+                                  bg=PANEL, fg=GREEN, relief="flat",
+                                  activebackground=PANEL,
+                                  activeforeground=GREEN,
+                                  command=self._toggle_live)
+        self.live_btn.pack(side="left", padx=(8, 0), ipady=6)
         self.vision = tk.BooleanVar(value=False)
         self.vision_box = tk.Checkbutton(
             task_row, text="Vision", font=FONT, variable=self.vision,
@@ -728,6 +1012,21 @@ class DeskPilotApp:
         self.task.focus_set()
         self.root.after(150, self._drain)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        # Blue frame self-test: flash it once so the user can confirm
+        # the border light works on this screen before any task.
+        self.root.after(600, self._glow_test)
+
+    def _glow_test(self):
+        width = self.root.winfo_screenwidth()
+        height = self.root.winfo_screenheight()
+        if self.glow.show():
+            self._write(f"Blue frame test on your {width}x{height} "
+                        "screen: a glowing blue border should hug "
+                        "all four edges right now.\n")
+            self.root.after(2500, self.glow.hide)
+        else:
+            self._write("Blue frame could not start on this screen. "
+                        "Tell Lupus - the task still runs without it.\n")
 
     def _write(self, text):
         self.log.configure(state="normal")
@@ -844,6 +1143,7 @@ class DeskPilotApp:
             self._write("Blue frame could not start on this screen; "
                         "the task still runs. Press Esc to stop.\n")
         self.bubble.show("On it...")
+        self.ball.set_state("working")
         self.emergency.start()
         self.run_btn.configure(state="disabled")
         self.stop_btn.configure(state="normal")
@@ -893,6 +1193,7 @@ class DeskPilotApp:
         self._proc = None
         self._running = False
         self._voice_task = False
+        self.ball.set_state("listening" if self._live else "idle")
         self.glow.hide()
         self.emergency.stop()
         # Let the final bubble message linger a moment, then fade out.
@@ -914,6 +1215,66 @@ class DeskPilotApp:
             self._write(f"Agent stopped with an error (code {code}).\n")
 
     # ----- voice -----
+    # ----- live conversation -----
+    def _on_speaking(self, speaking):
+        if speaking:
+            self.ball.set_state("speaking")
+        elif self._running:
+            self.ball.set_state("working")
+        elif self._live:
+            self.ball.set_state("listening")
+        else:
+            self.ball.set_state("idle")
+
+    def _toggle_live(self):
+        if self._live:
+            self._live = False
+            self.voice.barge_in = False
+            self.voice.stop_speaking()
+            self.live_btn.configure(text=" Live talk ", bg=PANEL, fg=GREEN)
+            self.ball.set_state("idle")
+            self._write("Live talk off.\n")
+            self.bubble.hide()
+            return
+        self._live = True
+        self.voice.barge_in = True
+        self.live_btn.configure(text=" Live: ON ", bg=GREEN, fg=BG)
+        self._write("Live talk on. Just speak - DeskPilot listens, "
+                    "does the task, talks back. Talk over it anytime "
+                    "to interrupt. Click the ball or Live to stop.\n")
+        if self.voice_on.get():
+            self.voice.speak("Hi, I am listening. What should I do?")
+        threading.Thread(target=self._live_loop, daemon=True).start()
+
+    def _live_loop(self):
+        import time as _time
+
+        while self._live:
+            # Wait for any current speech/task to finish first.
+            while self._live and (self.voice.speaking or self._running):
+                _time.sleep(0.2)
+            if not self._live:
+                break
+            self.root.after(0, lambda: self.ball.set_state("listening"))
+            self.root.after(0, lambda: self.bubble.show("Listening..."))
+            text = self.voice.listen_once()
+            if not self._live:
+                break
+            if not text:
+                continue
+            done = threading.Event()
+
+            def _deliver(t=text):
+                self._on_voice_text(t)
+                done.set()
+
+            self.root.after(0, _deliver)
+            done.wait(timeout=5)
+            # Wait for the task and spoken answer to complete.
+            _time.sleep(1)
+            while self._live and (self._running or self.voice.speaking):
+                _time.sleep(0.3)
+
     def _toggle_talk(self):
         self.voice.toggle_listen()
         if self.voice.recording:
@@ -968,6 +1329,8 @@ class DeskPilotApp:
                 pass
 
     def _on_close(self):
+        self._live = False
+        self.voice.stop_speaking()
         self.glow.hide()
         self.bubble.hide()
         self.ripple.hide()
